@@ -1,0 +1,13 @@
+
+/build/
+/bin/
+
+/.idea/
+/cmake-build-*/
+
+cases/*/output/
+cases/*/globalQuantities/
+cases/*/probes/
+*.raw
+*.bin
+*.dat
