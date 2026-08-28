@@ -356,6 +356,7 @@ private:
                     if (v == 0) continue;
 
                     regionId[idxScalarGlobal(x, y, z)] = v;
+                    nodeKind[v] = NODE_SOLID;
                     if (regionNames[v].empty())
                         regionNames[v] = config.getOr<std::string>(
                             "geometry.region." + std::to_string(v), "solid");
