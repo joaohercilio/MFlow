@@ -1,0 +1,35 @@
+geometry
+{
+    nx              16;
+    ny              16;
+    nz              8;
+}
+
+collision
+{
+    tau             0.8;
+    force           2.370370E-04 0 0;
+}
+
+
+timeControl
+{
+    nSteps          4500;
+}
+
+boundaries
+{
+    xMin            periodic;
+    xMax            periodic;
+    yMin            wall;
+    yMax            wall;
+    zMin            periodic;
+    zMax            periodic;
+}
+
+functionObjects
+{
+    conservation    { writeInterval  100; }
+    fields          { writeInterval 4500; }
+
+}

@@ -30,7 +30,18 @@ plt.ylabel(r"$\varepsilon$")
 plt.xlim(0,20)
 plt.ylim(0)
 plt.legend()
-plt.show()                                   
+plt.show()
+
+plt.plot(df_dns["time"], df_dns["energy"], "k", label="DNS 768$^3$")
+for k in n:
+    plt.plot(df[k]["time"], df[k]["energy"], label=f"${k}^3$")
+
+plt.xlabel("$t^*$")
+plt.ylabel("$E_k$")
+plt.xlim(0,20)
+plt.ylim(0)
+plt.legend()
+plt.show()
 
 # ========= ERRO
 
@@ -79,3 +90,21 @@ ext = (r21**p*phi[0] - phi[1])/(r21**p - 1)
 gci = 1.25*abs(e21/phi[0])/(r21**p - 1)
 
 print(f"R = {R:.4f}   p = {p:.4f}   ext = {ext:.6f}   GCI = {100*gci:.2f} %")
+
+
+
+# ========= MASS
+
+def load_conservation_file(path):
+    return pd.read_csv(path, sep=r"\s+", comment="#", names = ["step", "mass", "px", "py", "pz"])
+
+conservation = load_conservation_file("2500_128/globalQuantities/conservation.dat")
+
+m = conservation["mass"]
+
+plt.plot(conservation["step"]*(2*np.pi/128)**2, m/m[0] - 1, label="128$^3$")
+
+plt.xlabel("$t^*$")
+plt.ylabel(r"$\Delta m/m_0$")
+plt.legend()
+plt.show()
