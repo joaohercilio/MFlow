@@ -16,29 +16,24 @@ def normalize(df, n):
     df["dissipation"] *= L/(N*u0**3)
     return df
 
-path_128 = "2500_128/globalQuantities/turbulence.dat"
-path_256 = "2500_256/globalQuantities/turbulence.dat"
-path_384 = "2500_384/globalQuantities/turbulence.dat"
-path_dns = "DNS/TGV_Re2500.dat"
+n = np.array([128, 256, 384])
 
-df_128 = normalize(load_turbulence_file(path_128), 128)
-df_256 = normalize(load_turbulence_file(path_256), 256)
-df_384 = normalize(load_turbulence_file(path_384), 384)
-df_dns = load_dns_file(path_dns)
+df = {k: normalize(load_turbulence_file(f"2500_{k}/globalQuantities/turbulence.dat"), k) for k in n}
+df_dns = load_dns_file("DNS/TGV_Re2500.dat")
 
 plt.plot(df_dns["time"], df_dns["dissipation"], "k", label="DNS 768$^3$")
-plt.plot(df_128["time"], df_128["dissipation"], label="128$^3$")
-plt.plot(df_256["time"], df_256["dissipation"], label="256$^3$")
-plt.plot(df_384["time"], df_384["dissipation"], label="384$^3$")
+for k in n:
+    plt.plot(df[k]["time"], df[k]["dissipation"], label=f"${k}^3$")
 
 plt.xlabel("$t^*$")
 plt.ylabel(r"$\varepsilon$")
 plt.xlim(0,20)
 plt.ylim(0)
 plt.legend()
-plt.show()
+plt.show()                                   
 
 # ========= ERRO
+
 
 def error(df, dns):
     def rms(a, b):
@@ -49,12 +44,7 @@ def error(df, dns):
 
     return 0.5*(rms(energy, dns["energy"]) + rms(dissipation, dns["dissipation"]))
 
-error_128 = error(df_128, df_dns)
-error_256 = error(df_256, df_dns)
-error_384 = error(df_384, df_dns)
-
-n = np.array([128, 256, 384])
-e = np.array([error_128, error_256, error_384])
+e = np.array([error(df[k], df_dns) for k in n])
 
 plt.loglog(n, e, "o-", label="erro")
 plt.loglog(n, e[0]*(n[0]/n), "k--", label=r"$O(\Delta)$")
@@ -65,3 +55,27 @@ plt.xlabel("$n$")
 plt.ylabel("erro")
 plt.legend()
 plt.show()
+
+
+# ========= GCI
+
+fine = n[::-1]
+
+h = 2*np.pi/fine
+phi = np.array([df[k]["dissipation"].max() for k in fine])
+
+r21, r32 = h[1]/h[0], h[2]/h[1]
+e21, e32 = phi[1] - phi[0], phi[2] - phi[1]
+
+R = e21/e32
+s = np.sign(R)
+
+p = 2.0
+for _ in range(100):
+    q = np.log((r21**p - s)/(r32**p - s))
+    p = abs(np.log(abs(e32/e21)) + q)/np.log(r21)
+
+ext = (r21**p*phi[0] - phi[1])/(r21**p - 1)
+gci = 1.25*abs(e21/phi[0])/(r21**p - 1)
+
+print(f"R = {R:.4f}   p = {p:.4f}   ext = {ext:.6f}   GCI = {100*gci:.2f} %")
