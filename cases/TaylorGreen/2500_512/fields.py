@@ -15,26 +15,37 @@ print("tau = ", tau)
 print("u0 = ",u0)
 print("N_STEPS = ",N_STEPS)
 
-z, y, x = np.meshgrid(np.arange(nz), np.arange(ny), np.arange(nx), indexing="ij")
-
-kx, ky, kz = 2 * np.pi * x / nx, 2 * np.pi * y / ny, 2 * np.pi * z / nz
-
-ux =  u0 * np.sin(kx) * np.cos(ky) * np.cos(kz)
-uy = -u0 * np.cos(kx) * np.sin(ky) * np.cos(kz)
-uz = np.zeros_like(ux)
-
-rho = 1.0 + (u0 * u0 / 16.0) * (np.cos(2 * kx) + np.cos(2 * ky)) * (2 + np.cos(2 * kz))
+# Coordenadas 1D: o campo 3D e' gerado por broadcasting, um plano z por vez,
+# para nao alocar ~30 GiB de arrays 3D intermediarios.
+kx = (2 * np.pi / nx) * np.arange(nx)              # shape (nx,)  -> eixo x
+ky = (2 * np.pi / ny) * np.arange(ny)[:, None]     # shape (ny,1) -> eixo y
 
 k = 2 * np.pi / nx
 
-sxx = u0 * k * np.cos(kx) * np.cos(ky) * np.cos(kz)
-sxy = np.zeros_like(sxx)
-sxz = -0.5 * u0 * k * np.sin(kx) * np.cos(ky) * np.sin(kz)
-syy = -sxx
-syz = 0.5 * u0 * k * np.cos(kx) * np.sin(ky) * np.sin(kz)
-szz = np.zeros_like(sxx)
+plane = np.empty((ny, nx, 10), dtype=np.float32)
 
-field = np.stack([rho, ux, uy, uz, sxx, sxy, sxz, syy, syz, szz], axis=-1).astype(np.float32)
+with open("taylorGreen.raw", "wb") as f:
+    for iz in range(nz):
+        kz = 2 * np.pi * iz / nz
 
-field.tofile("taylorGreen.raw")
+        ux =  u0 * np.sin(kx) * np.cos(ky) * np.cos(kz)
+        uy = -u0 * np.cos(kx) * np.sin(ky) * np.cos(kz)
 
+        rho = 1.0 + (u0 * u0 / 16.0) * (np.cos(2 * kx) + np.cos(2 * ky)) * (2 + np.cos(2 * kz))
+
+        sxx = u0 * k * np.cos(kx) * np.cos(ky) * np.cos(kz)
+        sxz = -0.5 * u0 * k * np.sin(kx) * np.cos(ky) * np.sin(kz)
+        syz = 0.5 * u0 * k * np.cos(kx) * np.sin(ky) * np.sin(kz)
+
+        plane[..., 0] = rho
+        plane[..., 1] = ux
+        plane[..., 2] = uy
+        plane[..., 3] = 0.0      # uz
+        plane[..., 4] = sxx
+        plane[..., 5] = 0.0      # sxy
+        plane[..., 6] = sxz
+        plane[..., 7] = -sxx     # syy
+        plane[..., 8] = syz
+        plane[..., 9] = 0.0      # szz
+
+        plane.tofile(f)

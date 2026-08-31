@@ -100,7 +100,12 @@ int main(int argc, char **argv)
 
             if (everyConservation > 0 && step % everyConservation == 0) {
                 const Conservation c = sim.conservation();
-                report.step(step, c);
+
+                const double eta = (stepSeconds > 0 && step > startStep)
+                                       ? stepSeconds * (setup.steps - step) / (step - startStep)
+                                       : -1.0;
+
+                report.step(step, c, eta);
                 conservationLog.write(step, c);
             }
 
@@ -167,7 +172,7 @@ int main(int argc, char **argv)
         sim.release();
         return 0;
     } catch (const std::exception &error) {
-        std::cout << "error: " << error.what() << "\n";
+        std::cerr << "error: " << error.what() << "\n";
         return 1;
     }
 }

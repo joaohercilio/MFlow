@@ -1,6 +1,7 @@
 #ifndef MFLOW_LATTICE_HPP
 #define MFLOW_LATTICE_HPP
 
+#include "core/HIP.hpp"
 #include "core/Precision.hpp"
 
 /** Number of populations */

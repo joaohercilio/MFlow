@@ -6,6 +6,19 @@ else ()
     set(GPU_LANG CUDA)
 endif ()
 
+# Ubuntu/Debian package ROCm under multiarch paths instead of /opt/rocm.
+if (GPU_LANG STREQUAL HIP AND NOT EXISTS /opt/rocm)
+    file(GLOB _hip /usr/lib/*/cmake/hip-lang)
+    file(GLOB _bc /usr/lib/llvm-*/lib/clang/*/amdgcn/bitcode)
+    string(REGEX REPLACE "/cmake/hip-lang$" "" _hip "${_hip}")
+    string(REGEX MATCH "llvm-([0-9]+)" _ "${_bc}")
+
+    set(CMAKE_HIP_COMPILER /usr/bin/clang++-${CMAKE_MATCH_1})
+    set(CMAKE_HIP_COMPILER_ROCM_ROOT /usr)
+    set(CMAKE_HIP_COMPILER_ROCM_LIB ${_hip})
+    set(CMAKE_HIP_FLAGS_INIT "--rocm-path=/usr --rocm-device-lib-path=${_bc}")
+endif ()
+
 project(mflow LANGUAGES CXX ${GPU_LANG})
 
 if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)

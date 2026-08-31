@@ -42,7 +42,6 @@ void reduceTurbulence(Fields f, double *partial)
         const double uu = ux * ux + uy * uy + uz * uz;
 
         v[0] = 0.5 * rho * uu;
-        v[2] = 1.0;
         peak = sqrt(uu);
 
         const double m_xx = f.mom[idxMom(tx, ty, tz, M_MXX_INDEX, bx, by, bz)];
