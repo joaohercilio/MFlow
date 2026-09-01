@@ -9,7 +9,7 @@
 #include <iomanip>
 #include <iostream>
 #include <string>
-#include <unistd.h>
+#include <utility>
 #include <vector>
 
 class Report
@@ -22,7 +22,6 @@ public:
         std::cout << "\n  MR-LBM\n\n";
 
         const DeviceInfo device = deviceInfo();
-        deviceMemoryMB_ = device.memoryMB;
 
         std::string spec;
         if (!device.arch.empty()) spec = device.arch + ", ";
@@ -47,12 +46,29 @@ public:
 
         row("Steps") << setup_.steps << "\n\n";
 
-        for (size_t i = 0; i < setup_.objects.size(); ++i)
-            row(i == 0 ? "Diagnostics" : "")
-                << std::left << std::setw(NAME_W) << setup_.objects[i].name
-                << std::right << std::setw(12) << setup_.objects[i].writeInterval
-                << " steps\n";
-        if (!setup_.objects.empty()) std::cout << "\n";
+        std::vector<std::pair<std::string, Schedule>> outputs;
+        if (setup_.saveVTI.interval > 0) outputs.emplace_back("saveVTI", setup_.saveVTI);
+        for (const auto &object : setup_.objects)
+            outputs.emplace_back(object.name, object.schedule);
+        if (setup_.probeSchedule.interval > 0)
+            outputs.emplace_back("probes", setup_.probeSchedule);
+        if (setup_.checkpointSchedule.interval > 0)
+            outputs.emplace_back("checkpoint", setup_.checkpointSchedule);
+
+        for (size_t i = 0; i < outputs.size(); ++i) {
+            const Schedule &every = outputs[i].second;
+
+            std::string ends;
+            if (every.first) ends = "first";
+            if (every.last) ends += std::string(ends.empty() ? "" : ", ") + "last";
+            if (ends.empty()) ends = "-";
+
+            row(i == 0 ? "Outputs" : "")
+                << std::left << std::setw(NAME_W) << outputs[i].first
+                << std::right << std::setw(12) << every.interval << " steps   "
+                << std::left << ends << std::right << "\n";
+        }
+        if (!outputs.empty()) std::cout << "\n";
 
         for (int f = 0; f < FACE_COUNT; ++f) {
             row(f == 0 ? "Faces" : "")
@@ -101,7 +117,7 @@ public:
         const double mb = 1.0 / (1024 * 1024);
         const double memory[3] = {
             MOM_COUNT * sizeof(dfloat) * mb,
-            2 * (GHOST_X_COUNT + GHOST_Y_COUNT + GHOST_Z_COUNT) * sizeof(dfloat) * mb,
+            4 * (GHOST_X_COUNT + GHOST_Y_COUNT + GHOST_Z_COUNT) * sizeof(dfloat) * mb,
             (NODE_COUNT * 2 + NUM_BLOCKS) * mb
         };
         const char *label[3] = {"moments", "interfaces", "geometry"};
@@ -114,40 +130,36 @@ public:
 
         row("") << std::setfill('-') << std::setw(MEM_RULE_W) << "" << std::setfill(' ') << "\n";
         row("") << std::left << std::setw(NAME_W) << "total" << std::right << std::setw(9)
-                << total << " MB";
-        if (deviceMemoryMB_ > 0)
-            std::cout << "   (" << std::setprecision(1)
-                      << 100.0 * total / static_cast<double>(deviceMemoryMB_) << "% of "
-                      << grouped(deviceMemoryMB_) << " MB)";
-        std::cout << "\n\n";
+                << total << " MB\n\n";
 
-        std::cout << std::left << std::setw(STEP_W) << "  step" << std::right
-                  << std::setw(COL_W) << "mass" << std::setw(COL_W) << "dm/m0"
-                  << std::setw(COL_W) << "px" << std::setw(COL_W) << "py"
-                  << std::setw(COL_W) << "pz" << "\n"
+        std::cout << "  " << std::left << std::setw(STEP_W) << "step" << std::right
+                  << std::setw(COL_W) << "elapsed"
+                  << std::setw(COL_W) << "eta" << "\n"
                   << std::setfill('-') << std::setw(RULE_W) << "" << std::setfill(' ') << "\n"
                   << std::defaultfloat;
     }
 
-    void step(int stepIndex, const Conservation &c, double etaSeconds = -1.0) const
+    /**
+     * @brief Reports how far the run has got
+     *
+     * Driven by the step count rather than by a diagnostic, so the run reports
+     * progress whatever the case selects under functionObjects.
+     *
+     * @param stepIndex step just completed
+     * @param elapsedSeconds wall time since the run started
+     * @param etaSeconds estimated time remaining, negative while still unknown
+     */
+    void progress(int stepIndex, double elapsedSeconds, double etaSeconds) const
     {
-        if (!haveMass0_) {
-            mass0_ = c.mass;
-            haveMass0_ = true;
-        }
-        const double drift = mass0_ != 0.0 ? (c.mass - mass0_) / mass0_ : 0.0;
+        const long long percent = setup_.steps > 0 ? 100LL * stepIndex / setup_.steps : 0;
 
-        std::cout << std::left << std::setw(STEP_W) << stepIndex << std::right
-                  << std::scientific << std::setprecision(5)
-                  << std::setw(COL_W) << c.mass << std::setw(COL_W) << drift
-                  << std::setw(COL_W) << c.px << std::setw(COL_W) << c.py
-                  << std::setw(COL_W) << c.pz << std::defaultfloat;
+        const std::string label =
+            std::to_string(stepIndex) + " (" + std::to_string(percent) + "%)";
 
-        if (etaSeconds >= 0.0 && setup_.steps > 0 && isatty(STDOUT_FILENO))
-            std::cout << "   " << std::setw(3) << (100LL * stepIndex / setup_.steps)
-                      << "%  eta " << clock(etaSeconds);
-
-        std::cout << "\n";
+        std::cout << "  " << std::left << std::setw(STEP_W) << label << std::right
+                  << std::setw(COL_W) << clock(elapsedSeconds)
+                  << std::setw(COL_W) << (etaSeconds >= 0.0 ? clock(etaSeconds) : "-")
+                  << "\n" << std::flush;
     }
 
     void summary(int stepsRun, double totalSeconds, double stepSeconds,
@@ -179,9 +191,9 @@ public:
 private:
     static constexpr int LABEL_W = 16;
     static constexpr int NAME_W = 14;
-    static constexpr int STEP_W = 10;
+    static constexpr int STEP_W = 18;
     static constexpr int COL_W = 15;
-    static constexpr int RULE_W = STEP_W + 5 * COL_W;
+    static constexpr int RULE_W = 2 + STEP_W + 2 * COL_W;
     static constexpr int MEM_RULE_W = 33;
 
     static std::ostream &row(const char *label)
@@ -210,9 +222,6 @@ private:
     }
 
     const Case &setup_;
-    mutable double mass0_ = 0.0;
-    mutable bool haveMass0_ = false;
-    mutable size_t deviceMemoryMB_ = 0;
 };
 
 #endif

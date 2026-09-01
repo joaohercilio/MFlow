@@ -1,17 +1,21 @@
 #ifndef MRLBM_SIMULATION_HPP_
 #define MRLBM_SIMULATION_HPP_
 
-#include "case/Geometry.hpp"
-#include "functions/Conservation.hpp"
-#include "functions/Forces.hpp"
-#include "functions/Turbulence.hpp"
+#include "include/case/Geometry.hpp"
+#include "include/functions/Conservation.hpp"
+#include "include/functions/Forces.hpp"
+#include "include/functions/Turbulence.hpp"
 
 #include "core/HIP.hpp"
 #include "lbm/Kernel.hpp"
 #include "output/Probes.hpp"
 
+#include <algorithm>
 #include <vector>
 #include <utility>
+
+/** Upper bound on the staging buffer that carries an initial field to the device */
+constexpr size_t INIT_STAGING_FLOATS = 32 * 1024 * 1024 / sizeof(float);
 
 static_assert(CONSERVATION_SUMS <= MAX_REDUCTION_SLOTS &&
               TURBULENCE_SLOTS <= MAX_REDUCTION_SLOTS &&
@@ -139,16 +143,36 @@ struct Simulation
     }
 
 
+    /**
+     * @brief Uploads an initial field in slabs of block layers
+     *
+     * Staging the whole field at once holds a second copy of the domain on the
+     * device while the moments are already resident, so the largest case that
+     * fits would be set by the startup peak rather than by the solver. The
+     * field is laid out with z slowest, so a run of block layers is contiguous
+     * and can be uploaded through a staging buffer of bounded size.
+     */
     void initialize(const std::vector<float> &field)
     {
-        float *d = nullptr;
-        HIP_CHECK(hipMalloc(&d, field.size() * sizeof(float)));
-        HIP_CHECK(hipMemcpy(d, field.data(), field.size() * sizeof(float),
-                            hipMemcpyHostToDevice));
+        const int stride = static_cast<int>(field.size() / NODE_COUNT);
 
-        initField<<<grid(), threads()>>>(f, d, static_cast<int>(field.size() / NODE_COUNT));
-        HIP_CHECK(hipGetLastError());
-        HIP_CHECK(hipDeviceSynchronize());
+        const size_t layer = static_cast<size_t>(stride) * BLOCK_SIZE_Z * NY * NX;
+        const int layers = std::clamp(static_cast<int>(INIT_STAGING_FLOATS / layer),
+                                      1, NUM_BLOCK_Z);
+
+        float *d = nullptr;
+        HIP_CHECK(hipMalloc(&d, layers * layer * sizeof(float)));
+
+        for (int bz = 0; bz < NUM_BLOCK_Z; bz += layers) {
+            const int n = std::min(layers, NUM_BLOCK_Z - bz);
+
+            HIP_CHECK(hipMemcpy(d, field.data() + static_cast<size_t>(bz) * layer,
+                                n * layer * sizeof(float), hipMemcpyHostToDevice));
+
+            initField<<<dim3(NUM_BLOCK_X, NUM_BLOCK_Y, n), threads()>>>(f, d, stride, bz);
+            HIP_CHECK(hipGetLastError());
+            HIP_CHECK(hipDeviceSynchronize());
+        }
         HIP_CHECK(hipFree(d));
 
         finishInit();

@@ -1,6 +1,8 @@
 #ifndef MRLBM_FORCES_HPP_
 #define MRLBM_FORCES_HPP_
 
+#include "core/Fields.hpp"
+#include "core/Index.hpp"
 #include "lbm/Moments.hpp"
 #include "functions/Reduction.hpp"
 

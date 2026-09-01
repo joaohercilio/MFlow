@@ -11,3 +11,4 @@ cases/*/probes/
 *.raw
 *.bin
 *.dat
+/.cache/

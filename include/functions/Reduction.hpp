@@ -1,6 +1,7 @@
 #ifndef MRLBM_REDUCTION_HPP_
 #define MRLBM_REDUCTION_HPP_
 
+#include "core/Domain.hpp"
 #include "core/HIP.hpp"
 
 #include <filesystem>

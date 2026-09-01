@@ -30,16 +30,22 @@ void writeEquilibriumMoments(Fields f, int tx, int ty, int tz, int bx, int by, i
 
 /**
  * @brief Initialises the moments from a host-supplied field
+ *
+ * The field arrives one slab of block layers at a time, so @p field points at
+ * the slab and not at the whole domain: the moments are addressed with the
+ * global block layer @p bzOffset + blockIdx.z, the field with the local one.
+ *
+ * @param bzOffset index of the first block layer held by @p field
  */
 __global__ __launch_bounds__(BLOCK_NODES)
-void initField(Fields f, const float *field, int stride)
+void initField(Fields f, const float *field, int stride, int bzOffset)
 {
     const int tx = threadIdx.x, ty = threadIdx.y, tz = threadIdx.z;
-    const int bx = blockIdx.x, by = blockIdx.y, bz = blockIdx.z;
+    const int bx = blockIdx.x, by = blockIdx.y, bz = blockIdx.z + bzOffset;
 
     const int x = bx * BLOCK_SIZE_X + tx;
     const int y = by * BLOCK_SIZE_Y + ty;
-    const int z = bz * BLOCK_SIZE_Z + tz;
+    const int z = blockIdx.z * BLOCK_SIZE_Z + tz;
 
     const size_t node = stride * ((static_cast<size_t>(z) * NY + y) * NX + x);
 

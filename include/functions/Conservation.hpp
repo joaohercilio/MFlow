@@ -1,6 +1,10 @@
 #ifndef MRLBM_CONSERVATION_HPP_
 #define MRLBM_CONSERVATION_HPP_
 
+#include "core/Domain.hpp"
+#include "core/Fields.hpp"
+#include "core/Index.hpp"
+#include "core/Lattice.hpp"
 #include "functions/Reduction.hpp"
 
 constexpr int CONSERVATION_SUMS = 4;

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "case/Config.hpp"
+#include "output/VtkWriter.hpp"
 #include "core/Fields.hpp"
 #include "core/Index.hpp"
 
@@ -126,16 +127,87 @@ inline std::istream &operator>>(std::istream &in, FaceSpec &spec)
 
 
 /**
+ * @brief A yes/no dictionary value
+ */
+struct Switch
+{
+    bool value = false;
+    operator bool() const { return value; }
+};
+
+
+inline std::istream &operator>>(std::istream &in, Switch &s)
+{
+    std::string word;
+    if (!(in >> word)) return in;
+
+    if (word == "yes" || word == "true" || word == "on" || word == "1")
+        s.value = true;
+    else if (word == "no" || word == "false" || word == "off" || word == "0")
+        s.value = false;
+    else
+        in.setstate(std::ios::failbit);
+
+    return in;
+}
+
+
+/**
+ * @brief A parenthesised list of names, as in  fields (rho u nodeKind);
+ */
+struct NameList
+{
+    std::vector<std::string> names;
+};
+
+
+inline std::istream &operator>>(std::istream &in, NameList &list)
+{
+    std::string word;
+    while (in >> word) {
+        if (!word.empty() && word.front() == '(') word.erase(0, 1);
+        if (!word.empty() && word.back() == ')') word.pop_back();
+        if (!word.empty()) list.names.push_back(word);
+    }
+    in.clear();
+    return in;
+}
+
+
+/**
+ * @brief When one output runs
+ *
+ * saveFirst and saveLast decide the two ends of the run on their own.
+ * writeInterval applies only to the steps between them, so the final state is
+ * never lost to nSteps not being a multiple of it.
+ */
+struct Schedule
+{
+    int interval = 0;
+    bool first = true;
+    bool last = true;
+
+    [[nodiscard]] bool wants(int step, int firstStep, int lastStep) const
+    {
+        if (interval <= 0) return false;
+        if (step == firstStep) return first;
+        if (step == lastStep) return last;
+        return step % interval == 0;
+    }
+};
+
+
+/**
  * @brief One selected diagnostic and how often it runs
  */
 struct FunctionObject
 {
     std::string name;
-    int writeInterval = 0;
+    Schedule schedule;
 };
 
 
-inline const char *const FUNCTION_OBJECTS[] = {"conservation", "turbulence", "forces", "fields"};
+inline const char *const GLOBAL_QUANTITIES[] = {"conservation", "turbulence", "forces"};
 
 
 /**
@@ -158,10 +230,15 @@ struct Case
     int nextRegion = 1;
     FaceSpec faces[FACE_COUNT];
     std::vector<FunctionObject> objects;
+    Schedule saveVTI;
+    std::vector<VtiField> vtiFields;
+
+    bool saveFirst = true;
+    bool saveLast = true;
 
     std::vector<Probe> probes;
-    int probeInterval = 0;
-    int checkpointInterval = 0;
+    Schedule probeSchedule;
+    Schedule checkpointSchedule;
     std::string checkpointFile = "checkpoint.bin";
 
     /**
@@ -177,6 +254,8 @@ struct Case
         Case c;
         c.steps = config.get<int>("timeControl.nSteps");
         c.writeInterval = config.getOr<int>("timeControl.writeInterval", 0);
+        c.saveFirst = config.getOr<Switch>("timeControl.saveFirst", Switch{true});
+        c.saveLast = config.getOr<Switch>("timeControl.saveLast", Switch{true});
 
         const Vector force = config.getOr<Vector>("collision.force", Vector{});
         c.force.x_t30 = SCALE_U * static_cast<dfloat>(force[0]);
@@ -194,10 +273,12 @@ struct Case
         c.loadField(config);
         c.loadGeometry(config);
         c.applyFaces(config);
-        c.loadFunctionObjects(config);
+        c.loadGlobalQuantities(config);
         c.loadProbes(config);
 
-        c.checkpointInterval = config.getOr<int>("checkpoint.writeInterval", 0);
+        c.saveVTI = c.readSchedule(config, "saveVTI", c.writeInterval);
+        c.loadVtiFields(config);
+        c.checkpointSchedule = c.readSchedule(config, "checkpoint", 0);
         c.checkpointFile = config.getOr<std::string>("checkpoint.file",
                                                      std::string("checkpoint.bin"));
 
@@ -207,25 +288,38 @@ struct Case
     /**
      * @brief Looks up a selected diagnostic
      */
-    [[nodiscard]] int interval(const char *name) const
+    [[nodiscard]] Schedule schedule(const char *name) const
     {
         for (const auto &o : objects)
-            if (o.name == name) return o.writeInterval;
-        return 0;
+            if (o.name == name) return o.schedule;
+        return {};
     }
 
 private:
+    /**
+     * @brief Reads writeInterval, saveFirst and saveLast for one output block
+     */
+    [[nodiscard]] Schedule readSchedule(const Config &config, const std::string &prefix,
+                                        int defaultInterval) const
+    {
+        Schedule s;
+        s.interval = config.getOr<int>(prefix + ".writeInterval", defaultInterval);
+        s.first = config.getOr<Switch>(prefix + ".saveFirst", Switch{saveFirst});
+        s.last = config.getOr<Switch>(prefix + ".saveLast", Switch{saveLast});
+        return s;
+    }
+
     /**
     * @brief Reads the probes block
     */
     void loadProbes(const Config &config)
     {
-        probeInterval = config.getOr<int>("probes.writeInterval", 100);
+        probeSchedule = readSchedule(config, "probes", 100);
 
         const int n[3] = {NX, NY, NZ};
 
         for (const auto &key : config.keys("probes")) {
-            if (key == "writeInterval") continue;
+            if (key == "writeInterval" || key == "saveFirst" || key == "saveLast") continue;
 
             const Vector point = config.get<Vector>("probes." + key);
 
@@ -247,49 +341,82 @@ private:
             probes.push_back(probe);
         }
 
-        if (probes.empty()) probeInterval = 0;
+        if (probes.empty()) probeSchedule.interval = 0;
     }
 
 
     /**
-     * @brief Reads the functionObjects block
+     * @brief Reads the field selection of saveVTI
      */
-    void loadFunctionObjects(const Config &config)
+    void loadVtiFields(const Config &config)
     {
-        const auto &names = config.blocks("functionObjects");
+        std::vector<std::string> names =
+            config.getOr<NameList>("saveVTI.fields", NameList{}).names;
+
+        if (names.empty()) names = {"rho", "u", "nodeKind"};
+
+        for (const auto &name : names) {
+            const VtiFieldInfo *found = nullptr;
+            for (const VtiFieldInfo &info : VTI_FIELDS)
+                if (name == info.name) found = &info;
+
+            if (!found) {
+                std::string list;
+                for (const VtiFieldInfo &info : VTI_FIELDS)
+                    list += std::string(list.empty() ? "" : ", ") + info.name;
+                throw std::runtime_error("saveVTI.fields: unknown field '" + name +
+                                         "', expected one of " + list);
+            }
+
+            if (found->id == VtiField::StrainRate && std::abs(TAU - dfloat(1)) < dfloat(1e-6))
+                throw std::runtime_error(
+                    "saveVTI.fields: strainRate needs tau different from 1. The stored moments "
+                    "are post-collision, so at tau = 1 the collision has erased the "
+                    "non-equilibrium part the strain rate is taken from.");
+
+            vtiFields.push_back(found->id);
+        }
+    }
+
+    /**
+     * @brief Reads the globalQuantities block
+     */
+    void loadGlobalQuantities(const Config &config)
+    {
+        const auto &names = config.blocks("globalQuantities");
 
         if (names.empty()) {
-            if (writeInterval > 0) {
-                objects.push_back({"conservation", writeInterval});
-                objects.push_back({"fields", writeInterval});
-            }
+            if (writeInterval > 0)
+                objects.push_back({"conservation",
+                                   readSchedule(config, "globalQuantities.conservation",
+                                                writeInterval)});
             return;
         }
 
         for (const auto &name : names) {
             bool known = false;
-            for (const char *candidate : FUNCTION_OBJECTS)
+            for (const char *candidate : GLOBAL_QUANTITIES)
                 known = known || name == candidate;
 
             if (!known) {
                 std::string list;
-                for (const char *candidate : FUNCTION_OBJECTS)
+                for (const char *candidate : GLOBAL_QUANTITIES)
                     list += std::string(list.empty() ? "" : ", ") + candidate;
-                throw std::runtime_error("functionObjects: unknown object '" + name +
+                throw std::runtime_error("globalQuantities: unknown quantity '" + name +
                                          "', expected one of " + list);
             }
 
-            const int every = config.getOr<int>("functionObjects." + name + ".writeInterval",
-                                                writeInterval);
-            if (every <= 0) continue;
+            const Schedule schedule =
+                readSchedule(config, "globalQuantities." + name, writeInterval);
+            if (schedule.interval <= 0) continue;
 
             if (name == "turbulence" && std::abs(TAU - dfloat(1)) < dfloat(1e-6))
                 throw std::runtime_error(
-                    "functionObjects.turbulence: needs tau different from 1. The stored moments "
+                    "globalQuantities.turbulence: needs tau different from 1. The stored moments "
                     "are post-collision, so at tau = 1 the collision has erased the "
                     "non-equilibrium part the strain rate is taken from.");
 
-            objects.push_back({name, every});
+            objects.push_back({name, schedule});
         }
     }
 

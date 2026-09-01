@@ -1,6 +1,10 @@
 #ifndef MRLBM_TURBULENCE_HPP_
 #define MRLBM_TURBULENCE_HPP_
 
+#include "core/Domain.hpp"
+#include "core/Fields.hpp"
+#include "core/Index.hpp"
+#include "core/Lattice.hpp"
 #include "functions/Reduction.hpp"
 
 constexpr int TURBULENCE_SUMS = 2;

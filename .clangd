@@ -1,0 +1,5 @@
+CompileFlags:
+  Add: [-xhip, -std=gnu++20]
+
+Diagnostics:
+  Suppress: [ref_bad_target]

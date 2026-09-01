@@ -6,14 +6,14 @@
 #include <cstdlib>
 #include <string>
 
-#define HIP_CHECK(cmd)                                             \
-    do {                                                           \
-        const auto status = (cmd);                                 \
-        if (status != hipSuccess) {                                \
-            printf("HIP error %s:%d: %s\n", __FILE__, __LINE__,    \
-                   hipGetErrorString(status));                     \
-            exit(EXIT_FAILURE);                                    \
-        }                                                          \
+#define HIP_CHECK(cmd)                                              \
+    do {                                                            \
+        const auto status = (cmd);                                  \
+        if (status != hipSuccess) {                                 \
+            std::printf("HIP error %s:%d: %s\n", __FILE__, __LINE__,\
+                   hipGetErrorString(status));                      \
+            exit(EXIT_FAILURE);                                     \
+        }                                                           \
     } while (0)
 
 struct DeviceInfo

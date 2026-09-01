@@ -1,8 +1,8 @@
-#include "case/Case.hpp"
-#include "output/Report.hpp"
-#include "output/Checkpoint.hpp"
+#include "include/case/Case.hpp"
+#include "include/output/Report.hpp"
+#include "include/output/Checkpoint.hpp"
 #include "include/Simulation.hpp"
-#include "output/VtkWriter.hpp"
+#include "include/output/VtkWriter.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -62,10 +62,15 @@ int main(int argc, char **argv)
 
         VtkWriter writer(config.outputDir());
 
-        const int everyConservation = setup.interval(ConservationLog::name);
-        const int everyTurbulence = setup.interval(TurbulenceLog::name);
-        const int everyForces = setup.interval(ForcesLog::name);
-        const int everyFields = setup.interval("fields");
+        const Schedule conservationEvery = setup.schedule(ConservationLog::name);
+        const Schedule turbulenceEvery = setup.schedule(TurbulenceLog::name);
+        const Schedule forcesEvery = setup.schedule(ForcesLog::name);
+
+        const int firstStep = startStep;
+        const int lastStep = setup.steps;
+
+        // report roughly a hundred times, whatever the case selects to write
+        const int everyProgress = std::max(1, setup.steps / 100);
 
         std::vector<int> solidRegions;
         for (size_t r = 0; r < setup.regionNames.size(); ++r)
@@ -79,17 +84,21 @@ int main(int argc, char **argv)
 
         const int resumeStep = resuming ? startStep : -1;
 
-        if (everyConservation > 0) conservationLog.open(config.quantitiesDir(), resumeStep);
-        if (everyTurbulence > 0) turbulenceLog.open(config.quantitiesDir(), resumeStep);
-        if (everyForces > 0 && !solidRegions.empty())
+        if (conservationEvery.interval > 0)
+            conservationLog.open(config.quantitiesDir(), resumeStep);
+        if (turbulenceEvery.interval > 0)
+            turbulenceLog.open(config.quantitiesDir(), resumeStep);
+        if (forcesEvery.interval > 0 && !solidRegions.empty())
             forcesLog.open(config.quantitiesDir(), solidRegions, setup.regionNames, resumeStep);
-        if (setup.probeInterval > 0)
+        if (setup.probeSchedule.interval > 0)
             probeLog.open(config.probesDir(), setup.probes, resumeStep);
 
         int tick = setup.steps;
-        for (const auto &object : setup.objects) tick = std::gcd(tick, object.writeInterval);
-        if (setup.probeInterval > 0) tick = std::gcd(tick, setup.probeInterval);
-        if (setup.checkpointInterval > 0) tick = std::gcd(tick, setup.checkpointInterval);
+        for (const auto &object : setup.objects) tick = std::gcd(tick, object.schedule.interval);
+        if (setup.saveVTI.interval > 0) tick = std::gcd(tick, setup.saveVTI.interval);
+        if (setup.probeSchedule.interval > 0) tick = std::gcd(tick, setup.probeSchedule.interval);
+        if (setup.checkpointSchedule.interval > 0)
+            tick = std::gcd(tick, setup.checkpointSchedule.interval);
         if (tick <= 0) tick = setup.steps;
 
         double stepSeconds = 0.0;
@@ -98,38 +107,38 @@ int main(int argc, char **argv)
         const auto emit = [&](int step) {
             const auto outputBegin = Clock::now();
 
-            if (everyConservation > 0 && step % everyConservation == 0) {
-                const Conservation c = sim.conservation();
-
+            if (step % everyProgress == 0 || step == setup.steps) {
                 const double eta = (stepSeconds > 0 && step > startStep)
                                        ? stepSeconds * (setup.steps - step) / (step - startStep)
                                        : -1.0;
 
-                report.step(step, c, eta);
-                conservationLog.write(step, c);
+                report.progress(step, seconds(Clock::now() - begin), eta);
             }
 
-            if (everyTurbulence > 0 && step % everyTurbulence == 0)
+            if (conservationEvery.wants(step, firstStep, lastStep))
+                conservationLog.write(step, sim.conservation());
+
+            if (turbulenceEvery.wants(step, firstStep, lastStep))
                 turbulenceLog.write(step, sim.turbulence());
 
-            if (everyForces > 0 && step % everyForces == 0) {
+            if (forcesEvery.wants(step, firstStep, lastStep) && !solidRegions.empty()) {
                 std::vector<RegionForce> forces;
                 forces.reserve(solidRegions.size());
                 for (const int r : solidRegions) forces.push_back(sim.forces(r));
                 forcesLog.write(step, forces);
             }
 
-            if (setup.probeInterval > 0 && step % setup.probeInterval == 0)
+            if (setup.probeSchedule.wants(step, firstStep, lastStep))
                 probeLog.write(step, sim.probes());
 
-            const bool snapshot = everyFields > 0 && step % everyFields == 0;
-            const bool resumePoint = setup.checkpointInterval > 0 && step > startStep &&
-                                     step % setup.checkpointInterval == 0;
+            const bool snapshot = setup.saveVTI.wants(step, firstStep, lastStep);
+            const bool resumePoint = step > startStep &&
+                                     setup.checkpointSchedule.wants(step, firstStep, lastStep);
 
             if (snapshot || resumePoint) {
                 const std::vector<dfloat> mom = sim.moments();
 
-                if (snapshot) writer.write(step, mom, setup.regionId, setup.nodeKind);
+                if (snapshot) writer.write(step, mom, setup.regionId, setup.nodeKind, setup.vtiFields);
                 if (resumePoint) checkpoint.save(step, mom);
             }
 
@@ -143,7 +152,11 @@ int main(int argc, char **argv)
         int done = startStep;
 
         while (done < setup.steps) {
-            const int chunk = std::min(tick, setup.steps - done);
+            // stop at whichever comes first: the next write, the next progress
+            // report, or the end of the run
+            const int nextWrite = (done / tick + 1) * tick;
+            const int nextProgress = (done / everyProgress + 1) * everyProgress;
+            const int chunk = std::min({nextWrite, nextProgress, setup.steps}) - done;
 
             const auto stepBegin = Clock::now();
             sim.run(chunk, setup.force);
@@ -155,7 +168,7 @@ int main(int argc, char **argv)
             if (interrupted) {
                 std::cout << "\n  interrupted at step " << done << "\n";
 
-                if (setup.checkpointInterval > 0) {
+                if (setup.checkpointSchedule.interval > 0) {
                     checkpoint.save(done, sim.moments());
                     std::cout << "  wrote '" << checkpoint.path().string()
                               << "', resume with -restart\n";
