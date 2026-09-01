@@ -1,5 +1,5 @@
-#ifndef MRLBM_REDUCTION_HPP_
-#define MRLBM_REDUCTION_HPP_
+#ifndef MFLOW_REDUCTION_HPP
+#define MFLOW_REDUCTION_HPP
 
 #include "core/Domain.hpp"
 #include "core/HIP.hpp"
@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -20,17 +21,6 @@ void reduceSum(double *s, int tid)
     __syncthreads();
     for (int half = BLOCK_NODES / 2; half > 0; half >>= 1) {
         if (tid < half) s[tid] += s[tid + half];
-        __syncthreads();
-    }
-}
-
-
-__device__ __forceinline__
-void reduceMax(double *s, int tid)
-{
-    __syncthreads();
-    for (int half = BLOCK_NODES / 2; half > 0; half >>= 1) {
-        if (tid < half) s[tid] = fmax(s[tid], s[tid + half]);
         __syncthreads();
     }
 }
@@ -68,14 +58,6 @@ inline double sumPartials(const std::vector<double> &partial, int stride, int q)
     return total + lost;
 }
 
-
-inline double maxPartials(const std::vector<double> &partial, int stride, int q)
-{
-    double peak = 0.0;
-    for (size_t b = 0; b < partial.size() / stride; ++b)
-        peak = fmax(peak, partial[b * stride + q]);
-    return peak;
-}
 
 class QuantityFile
 {

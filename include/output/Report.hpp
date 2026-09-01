@@ -2,6 +2,7 @@
 #define MFLOW_REPORT_HPP
 
 #include "case/Case.hpp"
+#include "case/Geometry.hpp"
 #include "core/HIP.hpp"
 #include "functions/Conservation.hpp"
 
@@ -96,10 +97,21 @@ public:
 
         // A single region only restates the domain cell count printed above.
         std::vector<size_t> cells(256, 0);
-        for (uint8_t r : setup_.regionId) ++cells[r];
+        size_t faceCells[FACE_COUNT] = {};
+
+        for (int z = 0; z < NZ; ++z)
+            for (int y = 0; y < NY; ++y)
+                for (int x = 0; x < NX; ++x) {
+                    const uint8_t r = setup_.regionId[idxScalarGlobal(x, y, z)];
+                    const int face = r != REGION_FLUID
+                                         ? -1 : faceAt(x, y, z, setup_.faceKind);
+                    if (face < 0) ++cells[r];
+                    else ++faceCells[face];
+                }
 
         size_t distinct = 0;
         for (const size_t n : cells) if (n > 0) ++distinct;
+        for (const size_t n : faceCells) if (n > 0) ++distinct;
 
         if (distinct > 1) {
             bool first = true;
@@ -109,6 +121,13 @@ public:
                     << std::left << std::setw(NAME_W)
                     << (r == REGION_FLUID ? "fluid" : setup_.regionNames[r])
                     << std::right << std::setw(12) << grouped(cells[r]) << " cells\n";
+                first = false;
+            }
+            for (int i = 0; i < FACE_COUNT; ++i) {
+                if (faceCells[i] == 0) continue;
+                row(first ? "Regions" : "")
+                    << std::left << std::setw(NAME_W) << faceName(static_cast<Face>(i))
+                    << std::right << std::setw(12) << grouped(faceCells[i]) << " cells\n";
                 first = false;
             }
             std::cout << "\n";
@@ -143,7 +162,7 @@ public:
      * @brief Reports how far the run has got
      *
      * Driven by the step count rather than by a diagnostic, so the run reports
-     * progress whatever the case selects under functionObjects.
+     * progress whatever the case selects under globalQuantities.
      *
      * @param stepIndex step just completed
      * @param elapsedSeconds wall time since the run started

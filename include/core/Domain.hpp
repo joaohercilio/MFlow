@@ -1,5 +1,5 @@
-#ifndef MRLBM_DOMAIN_HPP_
-#define MRLBM_DOMAIN_HPP_
+#ifndef MFLOW_DOMAIN_HPP
+#define MFLOW_DOMAIN_HPP
 
 #include "core/Lattice.hpp"
 

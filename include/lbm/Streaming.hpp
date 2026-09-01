@@ -1,5 +1,5 @@
-#ifndef MRLBM_STREAMING_HPP_
-#define MRLBM_STREAMING_HPP_
+#ifndef MFLOW_STREAMING_HPP
+#define MFLOW_STREAMING_HPP
 
 #include "core/Fields.hpp"
 #include "core/Index.hpp"

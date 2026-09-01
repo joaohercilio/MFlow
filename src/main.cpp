@@ -1,8 +1,8 @@
-#include "include/case/Case.hpp"
-#include "include/output/Report.hpp"
-#include "include/output/Checkpoint.hpp"
-#include "include/Simulation.hpp"
-#include "include/output/VtkWriter.hpp"
+#include "case/Case.hpp"
+#include "output/Report.hpp"
+#include "output/Checkpoint.hpp"
+#include "Simulation.hpp"
+#include "output/VtkWriter.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -24,29 +24,39 @@ void onInterrupt(int signal)
 
 int main(int argc, char **argv)
 {
+
     using Clock = std::chrono::steady_clock;
     const auto seconds = [](Clock::duration d) {
         return std::chrono::duration<double>(d).count();
     };
+
     try {
         const auto begin = Clock::now();
 
+        // load configuration from dict file
         const Config config(argc, argv);
         const Case setup = Case::fromConfig(config);
 
+        // print simulation report
         const Report report(setup);
         report.banner();
 
         Simulation sim;
+
+        // allocate memory on GPU for
         sim.allocate();
-        sim.setGeometry(setup.regionId, setup.regionVelocity, setup.domainNormal, setup.nodeKind);
+        // set all geometry information and send it to GPU
+        sim.setGeometry(setup.regionId, setup.faceVelocity, setup.faceKind);
+        // sets probes coordinates on GPU memory
         sim.setProbes(setup.probes);
 
+        // sets the checkpoint file path
         const Checkpoint checkpoint(config.caseRoot() / setup.checkpointFile);
         const bool resuming = config.flag("-restart") && checkpoint.exists();
 
         int startStep = 0;
 
+        // initialization of the moments based on checkpoint / initial density,velocity fields provided
         if (resuming) {
             std::vector<dfloat> mom;
             startStep = checkpoint.load(mom);
@@ -62,20 +72,23 @@ int main(int argc, char **argv)
 
         VtkWriter writer(config.outputDir());
 
-        const Schedule conservationEvery = setup.schedule(ConservationLog::name);
-        const Schedule turbulenceEvery = setup.schedule(TurbulenceLog::name);
-        const Schedule forcesEvery = setup.schedule(ForcesLog::name);
 
         const int firstStep = startStep;
         const int lastStep = setup.steps;
 
-        // report roughly a hundred times, whatever the case selects to write
+        // report roughly a hundred times
         const int everyProgress = std::max(1, setup.steps / 100);
 
+        // lists all solid bodies by id
         std::vector<int> solidRegions;
         for (size_t r = 0; r < setup.regionNames.size(); ++r)
-            if (setup.nodeKind[r] == NODE_SOLID && !setup.regionNames[r].empty())
+            if (!setup.regionNames[r].empty())
                 solidRegions.push_back(static_cast<int>(r));
+
+        // sets save intervals for diverse quantities
+        const Schedule conservationEvery = setup.schedule(ConservationLog::name);
+        const Schedule turbulenceEvery = setup.schedule(TurbulenceLog::name);
+        const Schedule forcesEvery = setup.schedule(ForcesLog::name);
 
         ConservationLog conservationLog;
         TurbulenceLog turbulenceLog;
@@ -84,6 +97,7 @@ int main(int argc, char **argv)
 
         const int resumeStep = resuming ? startStep : -1;
 
+        // creates files for each global quantity being calculated
         if (conservationEvery.interval > 0)
             conservationLog.open(config.quantitiesDir(), resumeStep);
         if (turbulenceEvery.interval > 0)
@@ -138,7 +152,7 @@ int main(int argc, char **argv)
             if (snapshot || resumePoint) {
                 const std::vector<dfloat> mom = sim.moments();
 
-                if (snapshot) writer.write(step, mom, setup.regionId, setup.nodeKind, setup.vtiFields);
+                if (snapshot) writer.write(step, mom, setup.regionId, setup.faceKind, setup.vtiFields);
                 if (resumePoint) checkpoint.save(step, mom);
             }
 

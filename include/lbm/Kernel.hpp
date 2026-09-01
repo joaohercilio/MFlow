@@ -1,5 +1,5 @@
-#ifndef MRLBM_KERNEL_HPP_
-#define MRLBM_KERNEL_HPP_
+#ifndef MFLOW_KERNEL_HPP
+#define MFLOW_KERNEL_HPP
 
 
 #include "lbm/Boundary.hpp"
@@ -30,10 +30,6 @@ void writeEquilibriumMoments(Fields f, int tx, int ty, int tz, int bx, int by, i
 
 /**
  * @brief Initialises the moments from a host-supplied field
- *
- * The field arrives one slab of block layers at a time, so @p field points at
- * the slab and not at the whole domain: the moments are addressed with the
- * global block layer @p bzOffset + blockIdx.z, the field with the local one.
  *
  * @param bzOffset index of the first block layer held by @p field
  */
@@ -90,7 +86,7 @@ void initGhost(Fields f, GhostBuffers ghost)
     const int bx = blockIdx.x, by = blockIdx.y, bz = blockIdx.z;
 
     if (f.blockKind[idxBlock(bx, by, bz)] == BLOCK_SOLID) return;
-    if (NODE_KIND[f.regionId[idxScalarBlock(tx, ty, tz, bx, by, bz)]] == NODE_SOLID) return;
+    if (f.regionId[idxScalarBlock(tx, ty, tz, bx, by, bz)] != REGION_FLUID) return;
 
     dfloat pop[Q];
     reconstructPops(pop,
@@ -125,8 +121,23 @@ void lbmStep(Fields f, GhostBuffers gRead, GhostBuffers gWrite, Force force)
     __shared__ dfloat s_pop[SHARED_POP_COUNT];
 
     const size_t node = idxScalarBlock(tx, ty, tz, bx, by, bz);
-    const int region = blockKind == BLOCK_BULK ? REGION_FLUID : f.regionId[node];
-    const uint8_t nodeKind = NODE_KIND[region];
+
+    // a bulk block holds only interior fluid, so neither the voxel region nor
+    // the domain faces have anything to say about its nodes
+    uint8_t nodeKind = NODE_FLUID;
+    int l[3] = {0, 0, 0};
+
+    if (blockKind != BLOCK_BULK) {
+        // every non-zero region is a solid voxel, and it wins over the face it
+        // sits on; a face condition is a property of the position
+        if (f.regionId[node] != REGION_FLUID) {
+            nodeKind = NODE_SOLID;
+        } else {
+            boundaryNormal(l, bx * BLOCK_SIZE_X + tx, by * BLOCK_SIZE_Y + ty,
+                           bz * BLOCK_SIZE_Z + tz);
+            if (l[0] || l[1] || l[2]) nodeKind = FACE_KIND[faceOf(l)];
+        }
+    }
 
     dfloat drho     = f.mom[idxMom(tx, ty, tz, M_RHO_INDEX, bx, by, bz)];
     dfloat ux_t30   = f.mom[idxMom(tx, ty, tz, M_UX_INDEX,  bx, by, bz)];
@@ -138,11 +149,6 @@ void lbmStep(Fields f, GhostBuffers gRead, GhostBuffers gWrite, Force force)
     dfloat m_yy_t45 = f.mom[idxMom(tx, ty, tz, M_MYY_INDEX, bx, by, bz)];
     dfloat m_yz_t90 = f.mom[idxMom(tx, ty, tz, M_MYZ_INDEX, bx, by, bz)];
     dfloat m_zz_t45 = f.mom[idxMom(tx, ty, tz, M_MZZ_INDEX, bx, by, bz)];
-
-    int l[3] = {0, 0, 0};
-    if (nodeKind != NODE_FLUID && nodeKind != NODE_SOLID)
-        boundaryNormal(l, bx * BLOCK_SIZE_X + tx, by * BLOCK_SIZE_Y + ty,
-                       bz * BLOCK_SIZE_Z + tz);
 
     dfloat outer[4] = {static_cast<dfloat>(0), static_cast<dfloat>(0), static_cast<dfloat>(0), static_cast<dfloat>(0)};
 
@@ -180,7 +186,7 @@ void lbmStep(Fields f, GhostBuffers gRead, GhostBuffers gWrite, Force force)
             m_xx_t45, m_xy_t90, m_xz_t90,
             m_yy_t45, m_yz_t90, m_zz_t45);
     } else {
-        applyDirichlet(pop, outer, l, region, nodeKind, drho,
+        applyDirichlet(pop, outer, l, faceOf(l), nodeKind, drho,
             ux_t30, uy_t30, uz_t30,
             m_xx_t45, m_xy_t90, m_xz_t90,
             m_yy_t45, m_yz_t90, m_zz_t45);

@@ -1,12 +1,11 @@
-#ifndef MRLBM_SIMULATION_HPP_
-#define MRLBM_SIMULATION_HPP_
+#ifndef MFLOW_SIMULATION_HPP
+#define MFLOW_SIMULATION_HPP
 
-#include "include/case/Geometry.hpp"
-#include "include/functions/Conservation.hpp"
-#include "include/functions/Forces.hpp"
-#include "include/functions/Turbulence.hpp"
-
+#include "case/Geometry.hpp"
 #include "core/HIP.hpp"
+#include "functions/Conservation.hpp"
+#include "functions/Forces.hpp"
+#include "functions/Turbulence.hpp"
 #include "lbm/Kernel.hpp"
 #include "output/Probes.hpp"
 
@@ -18,7 +17,7 @@
 constexpr size_t INIT_STAGING_FLOATS = 32 * 1024 * 1024 / sizeof(float);
 
 static_assert(CONSERVATION_SUMS <= MAX_REDUCTION_SLOTS &&
-              TURBULENCE_SLOTS <= MAX_REDUCTION_SLOTS &&
+              TURBULENCE_SUMS <= MAX_REDUCTION_SLOTS &&
               FORCES_SUMS <= MAX_REDUCTION_SLOTS,
               "a reduction kernel writes more values per block than the shared "
               "partial buffer holds: raise MAX_REDUCTION_SLOTS");
@@ -38,6 +37,9 @@ struct Simulation
 
     dim3 threads() const { return dim3(BLOCK_SIZE_X, BLOCK_SIZE_Y, BLOCK_SIZE_Z); }
 
+    /**
+    * @brief Allocates two ghost buffers on GPU memory
+    */
     static void allocGhost(GhostBuffers &g)
     {
         HIP_CHECK(hipMalloc(&g.X_m, GHOST_X_COUNT * sizeof(dfloat)));
@@ -48,51 +50,55 @@ struct Simulation
         HIP_CHECK(hipMalloc(&g.Z_p, GHOST_Z_COUNT * sizeof(dfloat)));
     }
 
+    /**
+     * @brief Allocates all fields on GPU memory
+     */
     void allocate()
     {
         const size_t nodes = NODE_COUNT;
 
+        // 10 moments at each node
         HIP_CHECK(hipMalloc(&f.mom, MOM_COUNT * sizeof(dfloat)));
-        HIP_CHECK(hipMalloc(&f.regionId, nodes * sizeof(uint8_t)));
-        HIP_CHECK(hipMalloc(&f.bulk, nodes * sizeof(uint8_t)));
-        HIP_CHECK(hipMalloc(&f.blockKind, NUM_BLOCKS * sizeof(uint8_t)));
-        HIP_CHECK(hipMalloc(&partial, static_cast<size_t>(NUM_BLOCKS) *
-                                      MAX_REDUCTION_SLOTS * sizeof(double)));
 
+        // 1 uint that identify the id of the node
+        HIP_CHECK(hipMalloc(&f.regionId, nodes * sizeof(uint8_t)));
+
+        // 1 uint that identify if the node is bulk
+        HIP_CHECK(hipMalloc(&f.bulk, nodes * sizeof(uint8_t)));
+
+        // 1 uint that identify if the block is bulk
+        HIP_CHECK(hipMalloc(&f.blockKind, NUM_BLOCKS * sizeof(uint8_t)));
+
+        // the intermediate reduction buffer
+        HIP_CHECK(hipMalloc(&partial, static_cast<size_t>(NUM_BLOCKS) * MAX_REDUCTION_SLOTS * sizeof(double)));
+
+        //the ghost buffers
         allocGhost(gA);
         allocGhost(gB);
     }
 
-    void setGeometry(const std::vector<uint8_t> &regionId)
-    {
-        std::vector<uint8_t> kind(256, NODE_SOLID);
-        kind[REGION_FLUID] = NODE_FLUID;
-
-        const int8_t noNormal[6] = {0, 0, 0, 0, 0, 0};
-        setGeometry(regionId, std::vector<dfloat>(3 * 256, 0.0), noNormal, kind);
-    }
-
-
     void setGeometry(const std::vector<uint8_t> &regionId,
-                     const std::vector<dfloat> &regionVelocity,
-                     const int8_t *domainNormal,
-                     const std::vector<uint8_t> &nodeKind)
+                     const std::vector<dfloat> &faceVelocity,
+                     const uint8_t *faceKind)
     {
         const size_t nodes = NODE_COUNT;
 
         std::vector<uint8_t> bulk(nodes);
         std::vector<uint8_t> blockKind(NUM_BLOCKS);
 
+        // marks if there are any open boundaries
         openBoundary = false;
-        for (uint8_t k : nodeKind)
-            openBoundary = openBoundary || k == NODE_INFLOW || k == NODE_OUTFLOW;
+        for (int i = 0; i < 6; ++i)
+            openBoundary = openBoundary || faceKind[i] == NODE_INFLOW || faceKind[i] == NODE_OUTFLOW;
 
-        setRegionVelocity(regionVelocity.data());
-        setDomainNormal(domainNormal);
-        setNodeKind(nodeKind.data());
+        // sets the velocity of each face and send it to the GPU memory
+        setFaceVelocity(faceVelocity.data());
+        // sets the kind (dirichlet, inflow, outflow, or fluid for a periodic face) of each face and send it to GPU memory
+        setFaceKind(faceKind);
 
-        initGeometry(regionId.data(), nodeKind.data(), bulk.data(), blockKind.data());
-
+        // classifies which nodes are fluid/solid/bulk and which blocks are bulk/mixed/solid
+        initGeometry(regionId.data(), faceKind, bulk.data(), blockKind.data());
+        // sends all geometry information to GPU memory
         HIP_CHECK(hipMemcpy(f.regionId, regionId.data(), nodes, hipMemcpyHostToDevice));
         HIP_CHECK(hipMemcpy(f.bulk, bulk.data(), nodes, hipMemcpyHostToDevice));
         HIP_CHECK(hipMemcpy(f.blockKind, blockKind.data(), NUM_BLOCKS, hipMemcpyHostToDevice));
@@ -112,8 +118,7 @@ struct Simulation
         }
 
         HIP_CHECK(hipMalloc(&probeCoords, coords.size() * sizeof(int)));
-        HIP_CHECK(hipMemcpy(probeCoords, coords.data(), coords.size() * sizeof(int),
-                            hipMemcpyHostToDevice));
+        HIP_CHECK(hipMemcpy(probeCoords, coords.data(), coords.size() * sizeof(int), hipMemcpyHostToDevice));
         HIP_CHECK(hipMalloc(&probeValues, PROBE_VALUES * probes.size() * sizeof(dfloat)));
     }
 
@@ -145,12 +150,6 @@ struct Simulation
 
     /**
      * @brief Uploads an initial field in slabs of block layers
-     *
-     * Staging the whole field at once holds a second copy of the domain on the
-     * device while the moments are already resident, so the largest case that
-     * fits would be set by the startup peak rather than by the solver. The
-     * field is laid out with z slowest, so a run of block layers is contiguous
-     * and can be uploaded through a staging buffer of bounded size.
      */
     void initialize(const std::vector<float> &field)
     {
@@ -218,7 +217,7 @@ struct Simulation
     Turbulence turbulence() const
     {
         reduceTurbulence<<<grid(), threads()>>>(f, partial);
-        return gatherTurbulence(collect(TURBULENCE_SLOTS));
+        return gatherTurbulence(collect(TURBULENCE_SUMS));
     }
 
 

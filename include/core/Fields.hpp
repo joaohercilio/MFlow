@@ -6,9 +6,8 @@
 #include "core/HIP.hpp"
 
 
-static __constant__ dfloat REGION_VELOCITY[3 * 256];
-static __constant__ int8_t DOMAIN_NORMAL[6];
-static __constant__ uint8_t NODE_KIND[256];
+static __constant__ dfloat FACE_VELOCITY[3 * 6];
+static __constant__ uint8_t FACE_KIND[6];
 
 
 /**
@@ -23,42 +22,64 @@ struct GhostBuffers
 
 
 /**
- * @brief Uploads the per-region wall velocities to constant memory
+ * @brief Uploads the wall velocity of the six domain faces to constant (GPU) memory
+ *
+ * @param v 3*6 velocity components, pre-scaled by SCALE_U
  */
-inline void setRegionVelocity(const dfloat *v)
+inline void setFaceVelocity(const dfloat *v)
 {
-    HIP_CHECK(hipMemcpyToSymbol(REGION_VELOCITY, v, 3 * 256 * sizeof(dfloat)));
+    HIP_CHECK(hipMemcpyToSymbol(FACE_VELOCITY, v, 3 * 6 * sizeof(dfloat)));
 }
 
 
 /**
- * @brief Uploads the orientation of the six domain faces to constant memory
- *
- * (xMin, xMax, yMin, yMax, zMin, zMax):
- *
- *   -1 / +1 : boundary face
- *      0    : periodic
- *
- * Poiseuille: {0, 0, -1, +1, 0, 0}
+ * @brief Uploads what each of the six domain faces prescribes
  */
-inline void setDomainNormal(const int8_t *n)
+inline void setFaceKind(const uint8_t *k)
 {
-    HIP_CHECK(hipMemcpyToSymbol(DOMAIN_NORMAL, n, 6 * sizeof(int8_t)));
+    HIP_CHECK(hipMemcpyToSymbol(FACE_KIND, k, 6 * sizeof(uint8_t)));
 }
 
 
 /**
- * @brief Uploads what each region id means to constant memory
+ * @brief Works out which prescribed planes a node lies on
  *
- * NODE_FLUID     0
- * NODE_SOLID     1
- * NODE_DIRICHLET 2
- * NODE_INFLOW    3
- * NODE_OUTFLOW   4
+ * The outward normal of a face is fixed by which face it is, so only whether
+ * the face carries a condition has to be looked up: a periodic face keeps
+ * NODE_FLUID. A node away from every prescribed plane comes back with
+ * l = {0, 0, 0}.
+ *
+ * @param l receives the outward normal, one component per axis
+ * @param x,y,z absolute node coordinates
  */
-inline void setNodeKind(const uint8_t *k)
+__device__ __forceinline__
+void boundaryNormal(int *l, int x, int y, int z)
 {
-    HIP_CHECK(hipMemcpyToSymbol(NODE_KIND, k, 256 * sizeof(uint8_t)));
+    const int c[3] = {x, y, z};
+    const int n[3] = {NX, NY, NZ};
+
+    #pragma unroll
+    for (int k = 0; k < 3; ++k)
+        l[k] = c[k] == 0        ? (FACE_KIND[2 * k]     != NODE_FLUID ? -1 : 0)
+             : c[k] == n[k] - 1 ? (FACE_KIND[2 * k + 1] != NODE_FLUID ? +1 : 0)
+                                : 0;
+}
+
+
+/**
+ * @brief The face a boundary node belongs to
+ *
+ * On an edge more than one axis is set and the lowest one wins. Nothing
+ * downstream can tell the difference: there the prescribed velocity is scaled
+ * to zero and the density closure is the wall one whatever the face asked for.
+ *
+ * @param l outward normal from boundaryNormal, with at least one component set
+ */
+__host__ __device__ __forceinline__
+int faceOf(const int *l)
+{
+    const int axis = l[0] ? 0 : (l[1] ? 1 : 2);
+    return 2 * axis + (l[axis] > 0);
 }
 
 

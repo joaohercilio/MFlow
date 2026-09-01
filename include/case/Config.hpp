@@ -200,7 +200,10 @@ private:
 
                 std::vector<std::string> full = prefix;
                 full.push_back(pending.front());
-                if (!value.empty()) values_[join(full)] = value;
+                if (!value.empty()) {
+                    values_[join(full)] = value;
+                    keys_[join(prefix)].push_back(pending.front());
+                }
 
                 pending.clear();
             } else {

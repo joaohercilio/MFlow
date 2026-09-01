@@ -24,7 +24,7 @@ void applyBoundary(dfloat *pop, const dfloat *s_pop, const Fields &f,
         const int sz = (gz - lattice_speed(i, 2) + NZ) % NZ;
 
         const size_t src = idxScalarGlobal(sx, sy, sz);
-        if (NODE_KIND[f.regionId[src]] != NODE_SOLID) continue;
+        if (f.regionId[src] == REGION_FLUID) continue;
 
         const int opposite = (i & 1) ? i + 1 : i - 1;
 
@@ -214,27 +214,10 @@ dfloat wallDensity(const int *l, const dfloat *u, dfloat rhoI, const dfloat *piI
 
 
 /**
- * @brief Works out which planes a boundary node lies on
- */
-__device__ __forceinline__
-void boundaryNormal(int *l, int x, int y, int z)
-{
-    const int c[3] = {x, y, z};
-    const int n[3] = {NX, NY, NZ};
-
-    #pragma unroll
-    for (int k = 0; k < 3; ++k)
-        l[k] = c[k] == 0          ? DOMAIN_NORMAL[2 * k]
-             : c[k] == n[k] - 1   ? DOMAIN_NORMAL[2 * k + 1]
-                                  : 0;
-}
-
-
-/**
  * @brief Incompressible regularized boundary condition of Ferrari et al. (2024)
  */
 __device__ __forceinline__
-void applyDirichlet(const dfloat *pop, const dfloat *outer, const int *l, int region,
+void applyDirichlet(const dfloat *pop, const dfloat *outer, const int *l, int face,
                     uint8_t nodeKind,
                     dfloat &drho, dfloat &ux_t30, dfloat &uy_t30, dfloat &uz_t30,
                     dfloat &m_xx_t45, dfloat &m_xy_t90, dfloat &m_xz_t90,
@@ -247,9 +230,9 @@ void applyDirichlet(const dfloat *pop, const dfloat *outer, const int *l, int re
     const dfloat scale = corner ? dfloat(0) : invScale;
 
     const dfloat u[3] = {
-        scale * (outflow ? outer[1] : REGION_VELOCITY[3 * region + 0]),
-        scale * (outflow ? outer[2] : REGION_VELOCITY[3 * region + 1]),
-        scale * (outflow ? outer[3] : REGION_VELOCITY[3 * region + 2])};
+        scale * (outflow ? outer[1] : FACE_VELOCITY[3 * face + 0]),
+        scale * (outflow ? outer[2] : FACE_VELOCITY[3 * face + 1]),
+        scale * (outflow ? outer[3] : FACE_VELOCITY[3 * face + 2])};
 
     dfloat rhoI = dfloat(0);
     dfloat piI[3] = {dfloat(0), dfloat(0), dfloat(0)};

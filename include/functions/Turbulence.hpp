@@ -1,5 +1,5 @@
-#ifndef MRLBM_TURBULENCE_HPP_
-#define MRLBM_TURBULENCE_HPP_
+#ifndef MFLOW_TURBULENCE_HPP
+#define MFLOW_TURBULENCE_HPP
 
 #include "core/Domain.hpp"
 #include "core/Fields.hpp"
@@ -8,8 +8,6 @@
 #include "functions/Reduction.hpp"
 
 constexpr int TURBULENCE_SUMS = 2;
-
-constexpr int TURBULENCE_SLOTS = TURBULENCE_SUMS + 1;
 
 
 struct Turbulence
@@ -30,11 +28,10 @@ void reduceTurbulence(Fields f, double *partial)
     const size_t block = idxBlock(bx, by, bz);
 
     double v[TURBULENCE_SUMS] = {0.0};
-    double peak = 0.0;
 
     const size_t node = idxScalarBlock(tx, ty, tz, bx, by, bz);
 
-    if (NODE_KIND[f.regionId[node]] != NODE_SOLID) {
+    if (f.regionId[node] == REGION_FLUID) {
         const double drho = f.mom[idxMom(tx, ty, tz, M_RHO_INDEX, bx, by, bz)];
         const double rho = RHO_0 + drho;
 
@@ -46,7 +43,6 @@ void reduceTurbulence(Fields f, double *partial)
         const double uu = ux * ux + uy * uy + uz * uz;
 
         v[0] = 0.5 * rho * uu;
-        peak = sqrt(uu);
 
         const double m_xx = f.mom[idxMom(tx, ty, tz, M_MXX_INDEX, bx, by, bz)];
         const double m_xy = f.mom[idxMom(tx, ty, tz, M_MXY_INDEX, bx, by, bz)];
@@ -80,11 +76,7 @@ void reduceTurbulence(Fields f, double *partial)
         v[1] = 2.0 * nu * ss;
     }
 
-    reducePartials(v, s, partial, TURBULENCE_SLOTS, tid, block);
-
-    s[tid] = peak;
-    reduceMax(s, tid);
-    if (tid == 0) partial[block * TURBULENCE_SLOTS + TURBULENCE_SUMS] = s[0];
+    reducePartials(v, s, partial, TURBULENCE_SUMS, tid, block);
 }
 
 
@@ -92,8 +84,8 @@ inline Turbulence gatherTurbulence(const std::vector<double> &partial)
 {
     Turbulence t;
 
-    t.kineticEnergy = sumPartials(partial, TURBULENCE_SLOTS, 0);
-    t.dissipation   = sumPartials(partial, TURBULENCE_SLOTS, 1);
+    t.kineticEnergy = sumPartials(partial, TURBULENCE_SUMS, 0);
+    t.dissipation   = sumPartials(partial, TURBULENCE_SUMS, 1);
 
     return t;
 }

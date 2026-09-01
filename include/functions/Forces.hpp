@@ -1,5 +1,5 @@
-#ifndef MRLBM_FORCES_HPP_
-#define MRLBM_FORCES_HPP_
+#ifndef MFLOW_FORCES_HPP
+#define MFLOW_FORCES_HPP
 
 #include "core/Fields.hpp"
 #include "core/Index.hpp"
@@ -31,7 +31,14 @@ void reduceForces(Fields f, double *partial, int target)
 
     const size_t node = idxScalarBlock(tx, ty, tz, bx, by, bz);
 
-    if (NODE_KIND[f.regionId[node]] == NODE_FLUID && !f.bulk[node]) {
+    // a node on a prescribed face is a wet boundary node, not a fluid node
+    // exchanging momentum with a solid across a link
+    int face[3];
+    boundaryNormal(face, bx * BLOCK_SIZE_X + tx, by * BLOCK_SIZE_Y + ty,
+                   bz * BLOCK_SIZE_Z + tz);
+    const bool onFace = face[0] || face[1] || face[2];
+
+    if (f.regionId[node] == REGION_FLUID && !onFace && !f.bulk[node]) {
         const dfloat drho = f.mom[idxMom(tx, ty, tz, M_RHO_INDEX, bx, by, bz)];
 
         dfloat pop[Q];

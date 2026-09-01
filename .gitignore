@@ -5,9 +5,9 @@
 /.idea/
 /cmake-build-*/
 
-cases/*/output/
-cases/*/globalQuantities/
-cases/*/probes/
+cases/**/output/
+cases/**/globalQuantities/
+cases/**/probes/
 *.raw
 *.bin
 *.dat

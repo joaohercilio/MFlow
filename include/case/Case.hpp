@@ -176,10 +176,6 @@ inline std::istream &operator>>(std::istream &in, NameList &list)
 
 /**
  * @brief When one output runs
- *
- * saveFirst and saveLast decide the two ends of the run on their own.
- * writeInterval applies only to the steps between them, so the final state is
- * never lost to nSteps not being a multiple of it.
  */
 struct Schedule
 {
@@ -223,11 +219,9 @@ struct Case
     std::vector<float> field;
 
     std::vector<uint8_t> regionId;
-    std::vector<dfloat> regionVelocity;
-    std::vector<uint8_t> nodeKind;
+    std::vector<dfloat> faceVelocity;
     std::vector<std::string> regionNames;
-    int8_t domainNormal[FACE_COUNT] = {0, 0, 0, 0, 0, 0};
-    int nextRegion = 1;
+    uint8_t faceKind[FACE_COUNT] = {};
     FaceSpec faces[FACE_COUNT];
     std::vector<FunctionObject> objects;
     Schedule saveVTI;
@@ -249,6 +243,7 @@ struct Case
         setDomain(config.get<int>("geometry.nx"),
                   config.get<int>("geometry.ny"),
                   config.get<int>("geometry.nz"));
+
         setRelaxation(config.get<dfloat>("collision.tau"));
 
         Case c;
@@ -266,8 +261,7 @@ struct Case
         for (int d = 0; d < 3; ++d) c.u0[d] = static_cast<dfloat>(u0[d]);
 
         c.regionId.assign(NODE_COUNT, REGION_FLUID);
-        c.regionVelocity.assign(3 * 256, 0.0);
-        c.nodeKind.assign(256, NODE_FLUID);
+        c.faceVelocity.assign(3 * FACE_COUNT, 0.0);
         c.regionNames.assign(256, std::string{});
 
         c.loadField(config);
@@ -279,8 +273,7 @@ struct Case
         c.saveVTI = c.readSchedule(config, "saveVTI", c.writeInterval);
         c.loadVtiFields(config);
         c.checkpointSchedule = c.readSchedule(config, "checkpoint", 0);
-        c.checkpointFile = config.getOr<std::string>("checkpoint.file",
-                                                     std::string("checkpoint.bin"));
+        c.checkpointFile = config.getOr<std::string>("checkpoint.file", std::string("checkpoint.bin"));
 
         return c;
     }
@@ -299,8 +292,7 @@ private:
     /**
      * @brief Reads writeInterval, saveFirst and saveLast for one output block
      */
-    [[nodiscard]] Schedule readSchedule(const Config &config, const std::string &prefix,
-                                        int defaultInterval) const
+    [[nodiscard]] Schedule readSchedule(const Config &config, const std::string &prefix, int defaultInterval) const
     {
         Schedule s;
         s.interval = config.getOr<int>(prefix + ".writeInterval", defaultInterval);
@@ -483,7 +475,6 @@ private:
                     if (v == 0) continue;
 
                     regionId[idxScalarGlobal(x, y, z)] = v;
-                    nodeKind[v] = NODE_SOLID;
                     if (regionNames[v].empty())
                         regionNames[v] = config.getOr<std::string>(
                             "geometry.region." + std::to_string(v), "solid");
@@ -518,63 +509,26 @@ private:
     }
 
     /**
-    * @brief Writes the wet-node layer of the regularized boundary condition
+    * @brief Records what each domain face prescribes
+    *
+    * Nothing is painted into regionId: a face condition is a property of the
+    * position, and both the kernel and initGeometry recover it from the node's
+    * own coordinates. The six-entry tables below are all the state it needs.
     */
     void applyFacesDirichlet()
     {
-        const int n[3] = {NX, NY, NZ};
-
-        int faceId[FACE_COUNT];
-
         for (int i = 0; i < FACE_COUNT; ++i) {
-            faceId[i] = -1;
             if (!faces[i].isBoundary()) continue;
 
-            if (nextRegion > 255)
-                throw std::runtime_error("boundaries: out of region ids");
-
-            const Face face = static_cast<Face>(i);
             const FaceSpec::Kind kind = faces[i].kind;
 
-            faceId[i] = nextRegion++;
-            regionNames[faceId[i]] = faceName(face);
-            domainNormal[i] = faceIsMax(face) ? 1 : -1;
-
-            nodeKind[faceId[i]] =
-                kind == FaceSpec::Kind::Outflow  ? NODE_OUTFLOW
-              : kind == FaceSpec::Kind::Velocity ? NODE_INFLOW
-                                                 : NODE_DIRICHLET;
+            faceKind[i] = kind == FaceSpec::Kind::Outflow  ? NODE_OUTFLOW
+                        : kind == FaceSpec::Kind::Velocity ? NODE_INFLOW
+                                                           : NODE_DIRICHLET;
 
             for (int d = 0; d < 3; ++d)
-                regionVelocity[3 * faceId[i] + d] =
-                    SCALE_U * static_cast<dfloat>(faces[i].velocity[d]);
+                faceVelocity[3 * i + d] = SCALE_U * static_cast<dfloat>(faces[i].velocity[d]);
         }
-
-        for (int z = 0; z < NZ; ++z)
-            for (int y = 0; y < NY; ++y)
-                for (int x = 0; x < NX; ++x) {
-                    const int c[3] = {x, y, z};
-
-                    int owner = -1;
-
-                    for (int i = 0; i < FACE_COUNT; ++i) {
-                        if (faceId[i] < 0) continue;
-
-                        const Face face = static_cast<Face>(i);
-                        const int axis = faceAxis(face);
-                        if (c[axis] != (faceIsMax(face) ? n[axis] - 1 : 0)) continue;
-
-                        const bool wins = owner < 0 ||
-                            (faces[owner].kind == FaceSpec::Kind::Outflow &&
-                             faces[i].kind != FaceSpec::Kind::Outflow);
-                        if (wins) owner = i;
-                    }
-
-                    const size_t node = idxScalarGlobal(x, y, z);
-
-                    if (owner >= 0 && nodeKind[regionId[node]] != NODE_SOLID)
-                        regionId[node] = static_cast<uint8_t>(faceId[owner]);
-                }
     }
 
 };

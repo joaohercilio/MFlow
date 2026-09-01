@@ -1,6 +1,7 @@
 #ifndef MFLOW_VTKWRITER_HPP
 #define MFLOW_VTKWRITER_HPP
 
+#include "case/Geometry.hpp"
 #include "core/Index.hpp"
 
 #include <cmath>
@@ -47,7 +48,7 @@ public:
     }
 
     void write(int step, const std::vector<dfloat> &mom, const std::vector<uint8_t> &regionId,
-               const std::vector<uint8_t> &nodeKind, const std::vector<VtiField> &fields) const
+               const uint8_t *faceKind, const std::vector<VtiField> &fields) const
     {
         char name[64];
         std::snprintf(name, sizeof(name), "step_%06d.vti", step);
@@ -87,7 +88,7 @@ public:
             const VtiFieldInfo &info = describe(id);
             const uint64_t size = nodes * info.components * width(info);
 
-            fill(id, mom, regionId, nodeKind, reals, bytes);
+            fill(id, mom, regionId, faceKind, reals, bytes);
 
             const void *data = info.id == VtiField::NodeKind
                                    ? static_cast<const void *>(bytes.data())
@@ -114,7 +115,7 @@ private:
     }
 
     static void fill(VtiField id, const std::vector<dfloat> &mom,
-                     const std::vector<uint8_t> &regionId, const std::vector<uint8_t> &nodeKind,
+                     const std::vector<uint8_t> &regionId, const uint8_t *faceKind,
                      std::vector<float> &reals, std::vector<uint8_t> &bytes)
     {
         for (int z = 0; z < NZ; ++z)
@@ -135,7 +136,7 @@ private:
                             break;
 
                         case VtiField::NodeKind:
-                            bytes[node] = nodeKind[regionId[idxScalarGlobal(x, y, z)]];
+                            bytes[node] = kindAt(x, y, z, regionId.data(), faceKind);
                             break;
 
                         case VtiField::StrainRate:

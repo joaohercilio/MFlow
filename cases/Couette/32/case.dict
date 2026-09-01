@@ -1,0 +1,37 @@
+geometry
+{
+    nx              8;
+    ny              32;
+    nz              8;
+}
+
+collision
+{
+    tau             0.8;
+}
+
+timeControl
+{
+    nSteps          19220;
+}
+
+boundaries
+{
+    xMin            periodic;
+    xMax            periodic;
+    yMin            wall;
+    yMax            movingWall   0.032258 0 0;
+    zMin            periodic;
+    zMax            periodic;
+}
+
+globalQuantities
+{
+    conservation    { writeInterval    200; }
+}
+
+saveVTI
+{
+    writeInterval   19220;
+    fields          (rho u);
+}

@@ -1,5 +1,5 @@
-#ifndef MRLBM_CONSERVATION_HPP_
-#define MRLBM_CONSERVATION_HPP_
+#ifndef MFLOW_CONSERVATION_HPP
+#define MFLOW_CONSERVATION_HPP
 
 #include "core/Domain.hpp"
 #include "core/Fields.hpp"
