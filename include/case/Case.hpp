@@ -510,10 +510,6 @@ private:
 
     /**
     * @brief Records what each domain face prescribes
-    *
-    * Nothing is painted into regionId: a face condition is a property of the
-    * position, and both the kernel and initGeometry recover it from the node's
-    * own coordinates. The six-entry tables below are all the state it needs.
     */
     void applyFacesDirichlet()
     {
