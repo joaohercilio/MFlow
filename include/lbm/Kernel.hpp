@@ -106,9 +106,32 @@ void initGhost(Fields f, GhostBuffers ghost)
 
 
 /**
+ * @brief Uploads a body force field in slabs of block layers
+ *
+ * @param bzOffset index of the first block layer held by @p field
+ */
+__global__ __launch_bounds__(BLOCK_NODES)
+void initForce(Fields f, const float *field, int bzOffset)
+{
+    const int tx = threadIdx.x, ty = threadIdx.y, tz = threadIdx.z;
+    const int bx = blockIdx.x, by = blockIdx.y, bz = blockIdx.z + bzOffset;
+
+    const int x = bx * BLOCK_SIZE_X + tx;
+    const int y = by * BLOCK_SIZE_Y + ty;
+    const int z = blockIdx.z * BLOCK_SIZE_Z + tz;
+
+    const size_t node = 3 * ((static_cast<size_t>(z) * NY + y) * NX + x);
+
+    #pragma unroll
+    for (int c = 0; c < 3; ++c)
+        f.forceField[idxForce(tx, ty, tz, c, bx, by, bz)] = SCALE_U * field[node + c];
+}
+
+
+/**
  * @brief One LBM time step for one block
  */
-template <bool OPEN>
+template <bool OPEN, bool FORCE_FIELD>
 __global__ __launch_bounds__(BLOCK_NODES, 2)
 void lbmStep(Fields f, GhostBuffers gRead, GhostBuffers gWrite, Force force)
 {
@@ -190,6 +213,12 @@ void lbmStep(Fields f, GhostBuffers gRead, GhostBuffers gWrite, Force force)
             ux_t30, uy_t30, uz_t30,
             m_xx_t45, m_xy_t90, m_xz_t90,
             m_yy_t45, m_yz_t90, m_zz_t45);
+    }
+
+    if constexpr (FORCE_FIELD) {
+        force.x_t30 = f.forceField[idxForce(tx, ty, tz, 0, bx, by, bz)];
+        force.y_t30 = f.forceField[idxForce(tx, ty, tz, 1, bx, by, bz)];
+        force.z_t30 = f.forceField[idxForce(tx, ty, tz, 2, bx, by, bz)];
     }
 
     collide(drho, ux_t30, uy_t30, uz_t30,

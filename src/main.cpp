@@ -70,6 +70,8 @@ int main(int argc, char **argv)
             sim.initialize(setup.field);
         }
 
+        if (!setup.forceField.empty()) sim.setForceField(setup.forceField);
+
         VtkWriter writer(config.outputDir());
 
 
@@ -97,6 +99,13 @@ int main(int argc, char **argv)
 
         const int resumeStep = resuming ? startStep : -1;
 
+        SpectrumLog spectrumLog;
+        if (setup.spectrumSchedule.interval > 0) {
+            sim.enableSpectrum();
+            spectrumLog.open(config.quantitiesDir(), sim.spectrumShells(), resumeStep);
+        }
+
+
         // creates files for each global quantity being calculated
         if (conservationEvery.interval > 0)
             conservationLog.open(config.quantitiesDir(), resumeStep);
@@ -113,6 +122,8 @@ int main(int argc, char **argv)
         if (setup.probeSchedule.interval > 0) tick = std::gcd(tick, setup.probeSchedule.interval);
         if (setup.checkpointSchedule.interval > 0)
             tick = std::gcd(tick, setup.checkpointSchedule.interval);
+        if (setup.spectrumSchedule.interval > 0)
+            tick = std::gcd(tick, setup.spectrumSchedule.interval);
         if (tick <= 0) tick = setup.steps;
 
         double stepSeconds = 0.0;
@@ -133,7 +144,7 @@ int main(int argc, char **argv)
                 conservationLog.write(step, sim.conservation());
 
             if (turbulenceEvery.wants(step, firstStep, lastStep))
-                turbulenceLog.write(step, sim.turbulence());
+                turbulenceLog.write(step, sim.turbulence(setup.force));
 
             if (forcesEvery.wants(step, firstStep, lastStep) && !solidRegions.empty()) {
                 std::vector<RegionForce> forces;
@@ -146,6 +157,10 @@ int main(int argc, char **argv)
                 probeLog.write(step, sim.probes());
 
             const bool snapshot = setup.saveVTI.wants(step, firstStep, lastStep);
+
+            if (setup.spectrumSchedule.wants(step, firstStep, lastStep))
+                spectrumLog.write(step, sim.spectrum());
+
             const bool resumePoint = step > startStep &&
                                      setup.checkpointSchedule.wants(step, firstStep, lastStep);
 

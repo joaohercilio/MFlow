@@ -40,7 +40,9 @@ public:
         std::cout << std::defaultfloat << std::setprecision(6);
         row("Relaxation") << TAU << "   (nu = " << cs2 * (TAU - 0.5) << ")\n";
 
-        if (setup_.force.x_t30 != 0 || setup_.force.y_t30 != 0 || setup_.force.z_t30 != 0)
+        if (!setup_.forceField.empty())
+            row("Body force") << "per node\n";
+        else if (setup_.force.x_t30 != 0 || setup_.force.y_t30 != 0 || setup_.force.z_t30 != 0)
             row("Body force") << setup_.force.x_t30 / SCALE_U << "  "
                               << setup_.force.y_t30 / SCALE_U << "  "
                               << setup_.force.z_t30 / SCALE_U << "\n";

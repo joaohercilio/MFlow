@@ -103,5 +103,7 @@ struct Fields
     uint8_t *regionId  = nullptr;
     uint8_t *bulk      = nullptr;
     uint8_t *blockKind = nullptr;
+    /** Three components per node, null when the body force is uniform */
+    dfloat  *forceField = nullptr;
 };
 #endif //MFLOW_FIELDS_HPP

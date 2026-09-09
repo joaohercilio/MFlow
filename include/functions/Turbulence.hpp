@@ -7,18 +7,22 @@
 #include "core/Lattice.hpp"
 #include "functions/Reduction.hpp"
 
-constexpr int TURBULENCE_SUMS = 2;
+constexpr int TURBULENCE_SUMS = 9;
 
 
 struct Turbulence
 {
     double kineticEnergy = 0.0;
     double dissipation = 0.0;
+    /** Power injected by the body force, <F.u> */
+    double injection = 0.0;
+    /** Reynolds stresses rho u_i u_j, in the order xx, yy, zz, xy, xz, yz */
+    double stress[6] = {0.0};
 };
 
 
 __global__ __launch_bounds__(BLOCK_NODES)
-void reduceTurbulence(Fields f, double *partial)
+void reduceTurbulence(Fields f, double *partial, Force force)
 {
     __shared__ double s[BLOCK_NODES];
 
@@ -43,6 +47,21 @@ void reduceTurbulence(Fields f, double *partial)
         const double uu = ux * ux + uy * uy + uz * uz;
 
         v[0] = 0.5 * rho * uu;
+
+        v[2] = rho * ux * ux;
+        v[3] = rho * uy * uy;
+        v[4] = rho * uz * uz;
+        v[5] = rho * ux * uy;
+        v[6] = rho * ux * uz;
+        v[7] = rho * uy * uz;
+
+        if (f.forceField) {
+            force.x_t30 = f.forceField[idxForce(tx, ty, tz, 0, bx, by, bz)];
+            force.y_t30 = f.forceField[idxForce(tx, ty, tz, 1, bx, by, bz)];
+            force.z_t30 = f.forceField[idxForce(tx, ty, tz, 2, bx, by, bz)];
+        }
+
+        v[8] = (force.x_t30 * ux + force.y_t30 * uy + force.z_t30 * uz) / SCALE_U;
 
         const double m_xx = f.mom[idxMom(tx, ty, tz, M_MXX_INDEX, bx, by, bz)];
         const double m_xy = f.mom[idxMom(tx, ty, tz, M_MXY_INDEX, bx, by, bz)];
@@ -86,6 +105,10 @@ inline Turbulence gatherTurbulence(const std::vector<double> &partial)
 
     t.kineticEnergy = sumPartials(partial, TURBULENCE_SUMS, 0);
     t.dissipation   = sumPartials(partial, TURBULENCE_SUMS, 1);
+    t.injection     = sumPartials(partial, TURBULENCE_SUMS, 8);
+
+    for (int k = 0; k < 6; ++k)
+        t.stress[k] = sumPartials(partial, TURBULENCE_SUMS, 2 + k);
 
     return t;
 }
@@ -101,14 +124,17 @@ public:
         file_.open(directory, name, resumeStep);
         if (!file_.needsHeader()) return;
 
-        file_.stream() << "# step  kineticEnergy  dissipation\n";
+        file_.stream() << "# step  kineticEnergy  dissipation  injection"
+                          "  Rxx  Ryy  Rzz  Rxy  Rxz  Ryz\n";
     }
 
     void write(int step, const Turbulence &t)
     {
         if (!file_.isOpen()) return;
 
-        file_.row(step) << " " << t.kineticEnergy << " " << t.dissipation;
+        file_.row(step) << " " << t.kineticEnergy << " " << t.dissipation
+                        << " " << t.injection;
+        for (const double r : t.stress) file_.stream() << " " << r;
         file_.stream() << std::defaultfloat;
         file_.endRow();
     }

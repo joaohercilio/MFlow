@@ -8,9 +8,12 @@ geometry
 collision
 {
     tau             0.8;
-    force           3.199399E-06 0 0;
 }
 
+force
+{
+    value           3.199399E-06 0 0;
+}
 
 timeControl
 {
@@ -27,9 +30,13 @@ boundaries
     zMax            periodic;
 }
 
-functionObjects
+globalQuantities
 {
-    conservation    { writeInterval  2000; }
-    fields          { writeInterval 79380; }
+    conservation    { writeInterval    800; }
+}
 
+saveVTI
+{
+    writeInterval   79380;
+    fields          (rho u);
 }

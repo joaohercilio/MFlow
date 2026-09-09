@@ -12,7 +12,7 @@
 #include <vector>
 
 
-constexpr int MAX_REDUCTION_SLOTS = 5;
+constexpr int MAX_REDUCTION_SLOTS = 9;
 
 
 __device__ __forceinline__

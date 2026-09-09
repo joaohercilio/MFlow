@@ -1,0 +1,47 @@
+geometry
+{
+    nx              192;
+    ny              192;
+    nz              192;
+}
+
+collision
+{
+    tau             0.51075467;
+}
+
+force
+{
+    file            force.raw;
+}
+
+timeControl
+{
+    nSteps          16000;
+}
+
+initialField
+{
+    file            taylorGreen.raw;
+}
+
+boundaries
+{
+    xMin            periodic;
+    xMax            periodic;
+    yMin            periodic;
+    yMax            periodic;
+    zMin            periodic;
+    zMax            periodic;
+}
+
+saveVTI
+{
+    writeInterval   4000;
+    fields          (u);
+}
+
+checkpoint
+{
+    writeInterval   16000;
+}

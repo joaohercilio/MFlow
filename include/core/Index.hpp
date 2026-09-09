@@ -51,6 +51,24 @@ size_t idxMom(int tx, int ty, int tz, int momIdx, int bx, int by, int bz)
 
 
 /**
+ * @brief Calculates the index to one component of the body force field
+ *
+ * Same SoAoS layout as the moments, with three components per node.
+ *
+ * @param tx,ty,tz thread number in x, y, z direction
+ * @param comp component of the force (0 = x, 1 = y, 2 = z)
+ * @param bx,by,bz block number in x, y, z direction
+ * @returns The offset into the force field array
+ */
+__host__ __device__ __forceinline__
+size_t idxForce(int tx, int ty, int tz, int comp, int bx, int by, int bz)
+{
+    const int offsetInBlock = tx + BLOCK_SIZE_X * (ty + BLOCK_SIZE_Y * (tz + BLOCK_SIZE_Z * comp));
+    return idxBlock(bx, by, bz) * (BLOCK_NODES * 3) + offsetInBlock;
+}
+
+
+/**
  * @brief Calculates the index to a specific moment in global memory
  *        from absolute domain coordinates
  *

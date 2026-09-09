@@ -1,0 +1,36 @@
+geometry
+{
+    nx              128;
+    ny              128;
+    nz              128;
+}
+
+collision
+{
+    tau             0.53;
+}
+
+timeControl
+{
+    nSteps          8300;
+}
+
+initialField
+{
+    file            taylorGreen.raw;
+}
+
+boundaries
+{
+    xMin            periodic;
+    xMax            periodic;
+    yMin            periodic;
+    yMax            periodic;
+    zMin            periodic;
+    zMax            periodic;
+}
+
+globalQuantities
+{
+    turbulence      { writeInterval     40; }
+}

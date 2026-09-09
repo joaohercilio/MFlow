@@ -5,6 +5,7 @@
 #include "core/HIP.hpp"
 #include "functions/Conservation.hpp"
 #include "functions/Forces.hpp"
+#include "functions/Spectrum.hpp"
 #include "functions/Turbulence.hpp"
 #include "lbm/Kernel.hpp"
 #include "output/Probes.hpp"
@@ -27,6 +28,7 @@ struct Simulation
     Fields f;
     GhostBuffers gA, gB;
     double *partial = nullptr;
+    Spectrum spectrum_;
     bool openBoundary = false;
 
     int *probeCoords = nullptr;
@@ -195,16 +197,56 @@ struct Simulation
     }
 
 
+    /**
+     * @brief Uploads a body force field, which then replaces the uniform force
+     */
+    void setForceField(const std::vector<float> &field)
+    {
+        const size_t nodes = static_cast<size_t>(NX) * NY * NZ;
+        HIP_CHECK(hipMalloc(&f.forceField, 3 * nodes * sizeof(dfloat)));
+
+        const size_t layer = static_cast<size_t>(3) * BLOCK_SIZE_Z * NY * NX;
+        const int layers = std::clamp(static_cast<int>(INIT_STAGING_FLOATS / layer),
+                                      1, NUM_BLOCK_Z);
+
+        float *d = nullptr;
+        HIP_CHECK(hipMalloc(&d, layers * layer * sizeof(float)));
+
+        for (int bz = 0; bz < NUM_BLOCK_Z; bz += layers) {
+            const int n = std::min(layers, NUM_BLOCK_Z - bz);
+
+            HIP_CHECK(hipMemcpy(d, field.data() + static_cast<size_t>(bz) * layer,
+                                n * layer * sizeof(float), hipMemcpyHostToDevice));
+
+            initForce<<<dim3(NUM_BLOCK_X, NUM_BLOCK_Y, n), threads()>>>(f, d, bz);
+            HIP_CHECK(hipGetLastError());
+            HIP_CHECK(hipDeviceSynchronize());
+        }
+        HIP_CHECK(hipFree(d));
+    }
+
+
     void run(int steps, Force force)
     {
+        const bool field = f.forceField != nullptr;
+
         for (int t = 0; t < steps; ++t) {
-            if (openBoundary) lbmStep<true><<<grid(), threads()>>>(f, gA, gB, force);
-            else              lbmStep<false><<<grid(), threads()>>>(f, gA, gB, force);
+            if (openBoundary && field)        lbmStep<true,  true ><<<grid(), threads()>>>(f, gA, gB, force);
+            else if (openBoundary)            lbmStep<true,  false><<<grid(), threads()>>>(f, gA, gB, force);
+            else if (field)                   lbmStep<false, true ><<<grid(), threads()>>>(f, gA, gB, force);
+            else                              lbmStep<false, false><<<grid(), threads()>>>(f, gA, gB, force);
             std::swap(gA, gB);
         }
         HIP_CHECK(hipGetLastError());
         HIP_CHECK(hipDeviceSynchronize());
     }
+
+
+    void enableSpectrum() { spectrum_.allocate(); }
+
+    int spectrumShells() const { return spectrum_.shells(); }
+
+    std::vector<double> spectrum() { return spectrum_.compute(f, grid(), threads()); }
 
 
     Conservation conservation() const
@@ -214,9 +256,9 @@ struct Simulation
     }
 
 
-    Turbulence turbulence() const
+    Turbulence turbulence(Force force) const
     {
-        reduceTurbulence<<<grid(), threads()>>>(f, partial);
+        reduceTurbulence<<<grid(), threads()>>>(f, partial, force);
         return gatherTurbulence(collect(TURBULENCE_SUMS));
     }
 
@@ -254,6 +296,8 @@ struct Simulation
         HIP_CHECK(hipFree(f.regionId));
         HIP_CHECK(hipFree(f.bulk));
         HIP_CHECK(hipFree(f.blockKind));
+        if (f.forceField) HIP_CHECK(hipFree(f.forceField));
+        spectrum_.release();
         HIP_CHECK(hipFree(partial));
         if (probeCoords) HIP_CHECK(hipFree(probeCoords));
         if (probeValues) HIP_CHECK(hipFree(probeValues));

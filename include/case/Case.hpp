@@ -214,6 +214,8 @@ struct Case
     int steps = 0;
     int writeInterval = 0;
     Force force;
+    /** Three float32 per node, empty when the body force is uniform */
+    std::vector<float> forceField;
 
     dfloat u0[3] = {0.0, 0.0, 0.0};
     std::vector<float> field;
@@ -225,6 +227,7 @@ struct Case
     FaceSpec faces[FACE_COUNT];
     std::vector<FunctionObject> objects;
     Schedule saveVTI;
+    Schedule spectrumSchedule;
     std::vector<VtiField> vtiFields;
 
     bool saveFirst = true;
@@ -252,7 +255,7 @@ struct Case
         c.saveFirst = config.getOr<Switch>("timeControl.saveFirst", Switch{true});
         c.saveLast = config.getOr<Switch>("timeControl.saveLast", Switch{true});
 
-        const Vector force = config.getOr<Vector>("collision.force", Vector{});
+        const Vector force = config.getOr<Vector>("force.value", Vector{});
         c.force.x_t30 = SCALE_U * static_cast<dfloat>(force[0]);
         c.force.y_t30 = SCALE_U * static_cast<dfloat>(force[1]);
         c.force.z_t30 = SCALE_U * static_cast<dfloat>(force[2]);
@@ -265,12 +268,14 @@ struct Case
         c.regionNames.assign(256, std::string{});
 
         c.loadField(config);
+        c.loadForceField(config);
         c.loadGeometry(config);
         c.applyFaces(config);
         c.loadGlobalQuantities(config);
         c.loadProbes(config);
 
         c.saveVTI = c.readSchedule(config, "saveVTI", c.writeInterval);
+        c.spectrumSchedule = c.readSchedule(config, "spectrum", 0);
         c.loadVtiFields(config);
         c.checkpointSchedule = c.readSchedule(config, "checkpoint", 0);
         c.checkpointFile = config.getOr<std::string>("checkpoint.file", std::string("checkpoint.bin"));
@@ -448,6 +453,34 @@ private:
         file.read(reinterpret_cast<char *>(field.data()),
                   static_cast<std::streamsize>(bytes));
     }
+
+    /**
+     * @brief Reads a body force field, if the case names one
+     *
+     * The file holds three float32 per node, in the same z-major order as
+     * initialField.file, and takes the place of force.value everywhere.
+     */
+    void loadForceField(const Config &config)
+    {
+        const std::string name = config.getOr<std::string>("force.file", std::string{});
+        if (name.empty()) return;
+
+        if (force.x_t30 != 0 || force.y_t30 != 0 || force.z_t30 != 0)
+            throw std::runtime_error("force: give either value or file, not both");
+
+        const auto path = config.caseRoot() / name;
+        std::ifstream file(path, std::ios::binary);
+        if (!file)
+            throw std::runtime_error("force.file: cannot open '" + path.string() + "'");
+
+        requireSize(path, 3 * NODE_COUNT * sizeof(float), "force.file",
+                    "3*nx*ny*nz float32 values");
+
+        forceField.resize(3 * NODE_COUNT);
+        file.read(reinterpret_cast<char *>(forceField.data()),
+                  static_cast<std::streamsize>(forceField.size() * sizeof(float)));
+    }
+
 
     /**
      * @brief Reads the voxel geometry and names its regions, if the case names one

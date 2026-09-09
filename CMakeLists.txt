@@ -31,4 +31,9 @@ target_compile_options(mflow PRIVATE
 
 if (GPU_LANG STREQUAL HIP)
     target_link_options(mflow PRIVATE -L/opt/rocm/lib)
+    find_package(hipfft REQUIRED)
+    target_link_libraries(mflow PRIVATE hip::hipfft)
+else ()
+    find_package(CUDAToolkit REQUIRED)
+    target_link_libraries(mflow PRIVATE CUDA::cufft)
 endif ()

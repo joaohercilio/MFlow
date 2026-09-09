@@ -1,6 +1,6 @@
 geometry
 {
-    nx              64;
+    nx              8;
     ny              64;
     nz              8;
 }
@@ -8,7 +8,6 @@ geometry
 collision
 {
     tau             0.8;
-    force           3.199399E-06 0 0;
 }
 
 timeControl
@@ -21,7 +20,7 @@ boundaries
     xMin            periodic;
     xMax            periodic;
     yMin            wall;
-    yMax            wall;
+    yMax            movingWall   0.015873 0 0;
     zMin            periodic;
     zMax            periodic;
 }
