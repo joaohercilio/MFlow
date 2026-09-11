@@ -2,9 +2,7 @@
 #define MFLOW_REPORT_HPP
 
 #include "case/Case.hpp"
-#include "case/Geometry.hpp"
 #include "core/HIP.hpp"
-#include "functions/Conservation.hpp"
 
 #include <cstdio>
 #include <iomanip>
@@ -50,26 +48,21 @@ public:
         row("Steps") << setup_.steps << "\n\n";
 
         std::vector<std::pair<std::string, Schedule>> outputs;
-        if (setup_.saveVTI.interval > 0) outputs.emplace_back("saveVTI", setup_.saveVTI);
+        if (setup_.vti.enabled()) outputs.emplace_back("vti", setup_.vti);
         for (const auto &object : setup_.objects)
             outputs.emplace_back(object.name, object.schedule);
-        if (setup_.probeSchedule.interval > 0)
-            outputs.emplace_back("probes", setup_.probeSchedule);
-        if (setup_.checkpointSchedule.interval > 0)
+        if (setup_.probeSchedule.enabled()) outputs.emplace_back("probes", setup_.probeSchedule);
+        if (setup_.checkpointSchedule.enabled())
             outputs.emplace_back("checkpoint", setup_.checkpointSchedule);
 
         for (size_t i = 0; i < outputs.size(); ++i) {
             const Schedule &every = outputs[i].second;
 
-            std::string ends;
-            if (every.first) ends = "first";
-            if (every.last) ends += std::string(ends.empty() ? "" : ", ") + "last";
-            if (ends.empty()) ends = "-";
-
             row(i == 0 ? "Outputs" : "")
                 << std::left << std::setw(NAME_W) << outputs[i].first
-                << std::right << std::setw(12) << every.interval << " steps   "
-                << std::left << ends << std::right << "\n";
+                << std::right << std::setw(12) << every.interval << " steps";
+            if (every.start > 0) std::cout << "   from " << every.start;
+            std::cout << "\n";
         }
         if (!outputs.empty()) std::cout << "\n";
 
@@ -85,69 +78,29 @@ public:
                     std::cout << "moving wall  (" << spec.velocity[0] << ", "
                               << spec.velocity[1] << ", " << spec.velocity[2] << ")";
                     break;
-                case FaceSpec::Kind::Velocity:
-                    std::cout << "velocity     (" << spec.velocity[0] << ", "
-                              << spec.velocity[1] << ", " << spec.velocity[2] << ")";
-                    break;
-                case FaceSpec::Kind::Outflow:
-                    std::cout << "outflow";
-                    break;
             }
             std::cout << "\n" << std::right;
         }
         std::cout << "\n";
 
-        // A single region only restates the domain cell count printed above.
-        std::vector<size_t> cells(256, 0);
-        size_t faceCells[FACE_COUNT] = {};
-
-        for (int z = 0; z < NZ; ++z)
-            for (int y = 0; y < NY; ++y)
-                for (int x = 0; x < NX; ++x) {
-                    const uint8_t r = setup_.regionId[idxScalarGlobal(x, y, z)];
-                    const int face = r != REGION_FLUID
-                                         ? -1 : faceAt(x, y, z, setup_.faceKind);
-                    if (face < 0) ++cells[r];
-                    else ++faceCells[face];
-                }
-
-        size_t distinct = 0;
-        for (const size_t n : cells) if (n > 0) ++distinct;
-        for (const size_t n : faceCells) if (n > 0) ++distinct;
-
-        if (distinct > 1) {
-            bool first = true;
-            for (size_t r = 0; r < cells.size(); ++r) {
-                if (cells[r] == 0) continue;
-                row(first ? "Regions" : "")
-                    << std::left << std::setw(NAME_W)
-                    << (r == REGION_FLUID ? "fluid" : setup_.regionNames[r])
-                    << std::right << std::setw(12) << grouped(cells[r]) << " cells\n";
-                first = false;
-            }
-            for (int i = 0; i < FACE_COUNT; ++i) {
-                if (faceCells[i] == 0) continue;
-                row(first ? "Regions" : "")
-                    << std::left << std::setw(NAME_W) << faceName(static_cast<Face>(i))
-                    << std::right << std::setw(12) << grouped(faceCells[i]) << " cells\n";
-                first = false;
-            }
-            std::cout << "\n";
-        }
-
         const double mb = 1.0 / (1024 * 1024);
-        const double memory[3] = {
-            MOM_COUNT * sizeof(dfloat) * mb,
-            4 * (GHOST_X_COUNT + GHOST_Y_COUNT + GHOST_Z_COUNT) * sizeof(dfloat) * mb,
-            (NODE_COUNT * 2 + NUM_BLOCKS) * mb
+        std::vector<std::pair<const char *, double>> memory = {
+            {"moments",    MOM_COUNT * sizeof(dfloat) * mb},
+            {"interfaces", 4 * (GHOST_X_COUNT + GHOST_Y_COUNT + GHOST_Z_COUNT) * sizeof(dfloat) * mb},
         };
-        const char *label[3] = {"moments", "interfaces", "geometry"};
-        const double total = memory[0] + memory[1] + memory[2];
+        if (!setup_.forceField.empty())
+            memory.emplace_back("force field", 3 * NODE_COUNT * sizeof(dfloat) * mb);
+        if (setup_.schedule("spectrum").enabled())
+            memory.emplace_back("spectrum", (NODE_COUNT * sizeof(float)
+                                             + (NX / 2 + 1) * size_t(NY) * NZ * 2 * sizeof(float)) * mb);
 
-        for (int i = 0; i < 3; ++i)
+        double total = 0.0;
+        for (size_t i = 0; i < memory.size(); ++i) {
+            total += memory[i].second;
             row(i == 0 ? "Memory" : "")
-                << std::left << std::setw(NAME_W) << label[i] << std::right << std::setw(9)
-                << std::fixed << std::setprecision(1) << memory[i] << " MB\n";
+                << std::left << std::setw(NAME_W) << memory[i].first << std::right << std::setw(9)
+                << std::fixed << std::setprecision(1) << memory[i].second << " MB\n";
+        }
 
         row("") << std::setfill('-') << std::setw(MEM_RULE_W) << "" << std::setfill(' ') << "\n";
         row("") << std::left << std::setw(NAME_W) << "total" << std::right << std::setw(9)

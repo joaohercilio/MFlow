@@ -4,7 +4,6 @@
 #include "case/Geometry.hpp"
 #include "core/HIP.hpp"
 #include "functions/Conservation.hpp"
-#include "functions/Forces.hpp"
 #include "functions/Spectrum.hpp"
 #include "functions/Turbulence.hpp"
 #include "lbm/Kernel.hpp"
@@ -18,8 +17,7 @@
 constexpr size_t INIT_STAGING_FLOATS = 32 * 1024 * 1024 / sizeof(float);
 
 static_assert(CONSERVATION_SUMS <= MAX_REDUCTION_SLOTS &&
-              TURBULENCE_SUMS <= MAX_REDUCTION_SLOTS &&
-              FORCES_SUMS <= MAX_REDUCTION_SLOTS,
+              TURBULENCE_SUMS <= MAX_REDUCTION_SLOTS,
               "a reduction kernel writes more values per block than the shared "
               "partial buffer holds: raise MAX_REDUCTION_SLOTS");
 
@@ -29,7 +27,6 @@ struct Simulation
     GhostBuffers gA, gB;
     double *partial = nullptr;
     Spectrum spectrum_;
-    bool openBoundary = false;
 
     int *probeCoords = nullptr;
     dfloat *probeValues = nullptr;
@@ -57,16 +54,8 @@ struct Simulation
      */
     void allocate()
     {
-        const size_t nodes = NODE_COUNT;
-
         // 10 moments at each node
         HIP_CHECK(hipMalloc(&f.mom, MOM_COUNT * sizeof(dfloat)));
-
-        // 1 uint that identify the id of the node
-        HIP_CHECK(hipMalloc(&f.regionId, nodes * sizeof(uint8_t)));
-
-        // 1 uint that identify if the node is bulk
-        HIP_CHECK(hipMalloc(&f.bulk, nodes * sizeof(uint8_t)));
 
         // 1 uint that identify if the block is bulk
         HIP_CHECK(hipMalloc(&f.blockKind, NUM_BLOCKS * sizeof(uint8_t)));
@@ -79,30 +68,16 @@ struct Simulation
         allocGhost(gB);
     }
 
-    void setGeometry(const std::vector<uint8_t> &regionId,
-                     const std::vector<dfloat> &faceVelocity,
-                     const uint8_t *faceKind)
+    void setGeometry(const std::vector<dfloat> &faceVelocity, const uint8_t *faceKind)
     {
-        const size_t nodes = NODE_COUNT;
-
-        std::vector<uint8_t> bulk(nodes);
-        std::vector<uint8_t> blockKind(NUM_BLOCKS);
-
-        // marks if there are any open boundaries
-        openBoundary = false;
-        for (int i = 0; i < 6; ++i)
-            openBoundary = openBoundary || faceKind[i] == NODE_INFLOW || faceKind[i] == NODE_OUTFLOW;
-
-        // sets the velocity of each face and send it to the GPU memory
+        // sets the velocity and the kind (dirichlet, or fluid for a periodic
+        // face) of each face and sends them to GPU memory
         setFaceVelocity(faceVelocity.data());
-        // sets the kind (dirichlet, inflow, outflow, or fluid for a periodic face) of each face and send it to GPU memory
         setFaceKind(faceKind);
 
-        // classifies which nodes are fluid/solid/bulk and which blocks are bulk/mixed/solid
-        initGeometry(regionId.data(), faceKind, bulk.data(), blockKind.data());
-        // sends all geometry information to GPU memory
-        HIP_CHECK(hipMemcpy(f.regionId, regionId.data(), nodes, hipMemcpyHostToDevice));
-        HIP_CHECK(hipMemcpy(f.bulk, bulk.data(), nodes, hipMemcpyHostToDevice));
+        // classifies which blocks are bulk/mixed and sends it to GPU memory
+        std::vector<uint8_t> blockKind(NUM_BLOCKS);
+        initGeometry(faceKind, blockKind.data());
         HIP_CHECK(hipMemcpy(f.blockKind, blockKind.data(), NUM_BLOCKS, hipMemcpyHostToDevice));
     }
 
@@ -151,38 +126,26 @@ struct Simulation
 
 
     /**
-     * @brief Uploads an initial field in slabs of block layers
+     * @brief Initialises the moments from a host field of 4 or 10 values per node
      */
     void initialize(const std::vector<float> &field)
     {
         const int stride = static_cast<int>(field.size() / NODE_COUNT);
 
-        const size_t layer = static_cast<size_t>(stride) * BLOCK_SIZE_Z * NY * NX;
-        const int layers = std::clamp(static_cast<int>(INIT_STAGING_FLOATS / layer),
-                                      1, NUM_BLOCK_Z);
-
-        float *d = nullptr;
-        HIP_CHECK(hipMalloc(&d, layers * layer * sizeof(float)));
-
-        for (int bz = 0; bz < NUM_BLOCK_Z; bz += layers) {
-            const int n = std::min(layers, NUM_BLOCK_Z - bz);
-
-            HIP_CHECK(hipMemcpy(d, field.data() + static_cast<size_t>(bz) * layer,
-                                n * layer * sizeof(float), hipMemcpyHostToDevice));
-
+        uploadSlabs(field, stride, [&](const float *d, int n, int bz) {
             initField<<<dim3(NUM_BLOCK_X, NUM_BLOCK_Y, n), threads()>>>(f, d, stride, bz);
-            HIP_CHECK(hipGetLastError());
-            HIP_CHECK(hipDeviceSynchronize());
-        }
-        HIP_CHECK(hipFree(d));
+        });
 
         finishInit();
     }
 
 
-    void initialize(dfloat ux, dfloat uy, dfloat uz)
+    /**
+     * @brief Starts from rest at the reference density
+     */
+    void initialize()
     {
-        initMoments<<<grid(), threads()>>>(f, ux, uy, uz);
+        initMoments<<<grid(), threads()>>>(f);
         HIP_CHECK(hipGetLastError());
 
         finishInit();
@@ -202,10 +165,26 @@ struct Simulation
      */
     void setForceField(const std::vector<float> &field)
     {
-        const size_t nodes = static_cast<size_t>(NX) * NY * NZ;
-        HIP_CHECK(hipMalloc(&f.forceField, 3 * nodes * sizeof(dfloat)));
+        HIP_CHECK(hipMalloc(&f.forceField, 3 * NODE_COUNT * sizeof(dfloat)));
 
-        const size_t layer = static_cast<size_t>(3) * BLOCK_SIZE_Z * NY * NX;
+        uploadSlabs(field, 3, [&](const float *d, int n, int bz) {
+            initForce<<<dim3(NUM_BLOCK_X, NUM_BLOCK_Y, n), threads()>>>(f, d, bz);
+        });
+    }
+
+
+    /**
+     * @brief Streams a z-major host field through a bounded device buffer,
+     *        one group of block layers at a time
+     *
+     * @param stride values per node
+     * @param launch runs the kernel on n block layers from layer bz, reading
+     *               the staged values from d
+     */
+    template <class Launch>
+    void uploadSlabs(const std::vector<float> &field, int stride, Launch launch)
+    {
+        const size_t layer = static_cast<size_t>(stride) * BLOCK_SIZE_Z * NY * NX;
         const int layers = std::clamp(static_cast<int>(INIT_STAGING_FLOATS / layer),
                                       1, NUM_BLOCK_Z);
 
@@ -218,7 +197,7 @@ struct Simulation
             HIP_CHECK(hipMemcpy(d, field.data() + static_cast<size_t>(bz) * layer,
                                 n * layer * sizeof(float), hipMemcpyHostToDevice));
 
-            initForce<<<dim3(NUM_BLOCK_X, NUM_BLOCK_Y, n), threads()>>>(f, d, bz);
+            launch(d, n, bz);
             HIP_CHECK(hipGetLastError());
             HIP_CHECK(hipDeviceSynchronize());
         }
@@ -231,10 +210,8 @@ struct Simulation
         const bool field = f.forceField != nullptr;
 
         for (int t = 0; t < steps; ++t) {
-            if (openBoundary && field)        lbmStep<true,  true ><<<grid(), threads()>>>(f, gA, gB, force);
-            else if (openBoundary)            lbmStep<true,  false><<<grid(), threads()>>>(f, gA, gB, force);
-            else if (field)                   lbmStep<false, true ><<<grid(), threads()>>>(f, gA, gB, force);
-            else                              lbmStep<false, false><<<grid(), threads()>>>(f, gA, gB, force);
+            if (field) lbmStep<true ><<<grid(), threads()>>>(f, gA, gB, force);
+            else       lbmStep<false><<<grid(), threads()>>>(f, gA, gB, force);
             std::swap(gA, gB);
         }
         HIP_CHECK(hipGetLastError());
@@ -263,13 +240,6 @@ struct Simulation
     }
 
 
-    RegionForce forces(int region) const
-    {
-        reduceForces<<<grid(), threads()>>>(f, partial, region);
-        return gatherForces(collect(FORCES_SUMS));
-    }
-
-
     std::vector<dfloat> moments() const
     {
         std::vector<dfloat> out(MOM_COUNT);
@@ -293,8 +263,6 @@ struct Simulation
     void release()
     {
         HIP_CHECK(hipFree(f.mom));
-        HIP_CHECK(hipFree(f.regionId));
-        HIP_CHECK(hipFree(f.bulk));
         HIP_CHECK(hipFree(f.blockKind));
         if (f.forceField) HIP_CHECK(hipFree(f.forceField));
         spectrum_.release();

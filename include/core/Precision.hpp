@@ -2,7 +2,7 @@
 #define MFLOW_PRECISION_HPP
 
 /**
- * @brief The scalar type of every field, selected at build time
+ * @brief The scalar type of every field
  */
 using dfloat = float;
 

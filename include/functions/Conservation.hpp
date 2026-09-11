@@ -6,6 +6,7 @@
 #include "core/Index.hpp"
 #include "core/Lattice.hpp"
 #include "functions/Reduction.hpp"
+#include "output/QuantityFile.hpp"
 
 constexpr int CONSERVATION_SUMS = 4;
 

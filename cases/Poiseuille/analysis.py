@@ -20,7 +20,7 @@ u_latt = U*delta/h
 F_latt = F*delta**2/h
 
 def load_profile(directory):
-    mesh = pv.read(sorted(glob.glob(f"{directory}/output/*.vti"))[-1])
+    mesh = pv.read(sorted(glob.glob(f"{directory}/vti/*.vti"))[-1])
     nx, ny, nz = mesh.dimensions
     return mesh["u"].reshape(nz, ny, nx, 3)[..., 0].mean(axis=(0, 2))
 

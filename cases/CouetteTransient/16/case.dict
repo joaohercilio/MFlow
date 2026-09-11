@@ -30,7 +30,7 @@ globalQuantities
     conservation    { writeInterval      2; }
 }
 
-saveVTI
+vti
 {
     writeInterval   225;
     fields          (rho u);

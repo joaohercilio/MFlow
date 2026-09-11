@@ -30,7 +30,7 @@ boundaries
     zMax            periodic;
 }
 
-saveVTI
+vti
 {
     writeInterval   31774;
 }

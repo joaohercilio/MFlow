@@ -3,11 +3,10 @@
 
 #include "core/Fields.hpp"
 #include "core/Index.hpp"
+#include "output/QuantityFile.hpp"
 
 #include <cmath>
 #include <filesystem>
-#include <fstream>
-#include <iomanip>
 #include <vector>
 
 #if defined(__HIP_PLATFORM_AMD__)
@@ -105,8 +104,6 @@ class Spectrum
 {
 public:
 
-    static constexpr const char *name = "spectrum";
-
     void allocate()
     {
         const size_t nodes = static_cast<size_t>(NX) * NY * NZ;
@@ -186,34 +183,29 @@ class SpectrumLog
 {
 public:
 
+    static constexpr const char *name = "spectrum";
+
     void open(const std::filesystem::path &directory, int shells, int resumeStep = -1)
     {
-        std::filesystem::create_directories(directory);
-        path_ = directory / "spectrum.dat";
+        file_.open(directory, name, resumeStep);
+        if (!file_.needsHeader()) return;
 
-        const bool exists = std::filesystem::exists(path_) && resumeStep >= 0;
-
-        file_.open(path_, exists ? std::ios::app : std::ios::trunc);
-        if (exists) return;
-
-        file_ << "# step";
-        for (int k = 0; k < shells; ++k) file_ << " " << k;
-        file_ << "\n";
+        file_.stream() << "# step";
+        for (int k = 0; k < shells; ++k) file_.stream() << " " << k;
+        file_.stream() << "\n";
     }
 
     void write(int step, const std::vector<double> &e)
     {
-        if (!file_.is_open()) return;
+        if (!file_.isOpen()) return;
 
-        file_ << step << std::scientific << std::setprecision(10);
-        for (const double v : e) file_ << " " << v;
-        file_ << std::defaultfloat << "\n";
-        file_.flush();
+        auto &out = file_.row(step);
+        for (const double v : e) out << " " << v;
+        file_.endRow();
     }
 
 private:
-    std::filesystem::path path_;
-    std::ofstream file_;
+    QuantityFile file_;
 };
 
 

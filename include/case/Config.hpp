@@ -103,7 +103,7 @@ public:
     [[nodiscard]] std::filesystem::path caseRoot() const { return caseRoot_; }
 
     /** @returns The directory the field snapshots are written into */
-    [[nodiscard]] std::filesystem::path outputDir() const { return caseRoot_ / "output"; }
+    [[nodiscard]] std::filesystem::path vtiDir() const { return caseRoot_ / "vti"; }
 
     /** @returns The directory the global quantity tables are written into */
     [[nodiscard]] std::filesystem::path quantitiesDir() const { return caseRoot_ / "globalQuantities"; }

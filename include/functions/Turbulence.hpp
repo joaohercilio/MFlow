@@ -6,6 +6,8 @@
 #include "core/Index.hpp"
 #include "core/Lattice.hpp"
 #include "functions/Reduction.hpp"
+#include "output/QuantityFile.hpp"
+#include "lbm/Moments.hpp"
 
 constexpr int TURBULENCE_SUMS = 9;
 
@@ -33,17 +35,14 @@ void reduceTurbulence(Fields f, double *partial, Force force)
 
     double v[TURBULENCE_SUMS] = {0.0};
 
-    const size_t node = idxScalarBlock(tx, ty, tz, bx, by, bz);
+    {
+        dfloat m[NUM_MOMENTS];
+        loadMoments(f, tx, ty, tz, bx, by, bz, m);
 
-    if (f.regionId[node] == REGION_FLUID) {
-        const double drho = f.mom[idxMom(tx, ty, tz, M_RHO_INDEX, bx, by, bz)];
-        const double rho = RHO_0 + drho;
-
-        const double ux_t30 = f.mom[idxMom(tx, ty, tz, M_UX_INDEX, bx, by, bz)];
-        const double uy_t30 = f.mom[idxMom(tx, ty, tz, M_UY_INDEX, bx, by, bz)];
-        const double uz_t30 = f.mom[idxMom(tx, ty, tz, M_UZ_INDEX, bx, by, bz)];
-
-        const double ux = ux_t30 / SCALE_U, uy = uy_t30 / SCALE_U, uz = uz_t30 / SCALE_U;
+        const double rho = RHO_0 + static_cast<double>(m[M_RHO_INDEX]);
+        const double ux = static_cast<double>(m[M_UX_INDEX]) / SCALE_U;
+        const double uy = static_cast<double>(m[M_UY_INDEX]) / SCALE_U;
+        const double uz = static_cast<double>(m[M_UZ_INDEX]) / SCALE_U;
         const double uu = ux * ux + uy * uy + uz * uz;
 
         v[0] = 0.5 * rho * uu;
@@ -63,35 +62,14 @@ void reduceTurbulence(Fields f, double *partial, Force force)
 
         v[8] = (force.x_t30 * ux + force.y_t30 * uy + force.z_t30 * uz) / SCALE_U;
 
-        const double m_xx = f.mom[idxMom(tx, ty, tz, M_MXX_INDEX, bx, by, bz)];
-        const double m_xy = f.mom[idxMom(tx, ty, tz, M_MXY_INDEX, bx, by, bz)];
-        const double m_xz = f.mom[idxMom(tx, ty, tz, M_MXZ_INDEX, bx, by, bz)];
-        const double m_yy = f.mom[idxMom(tx, ty, tz, M_MYY_INDEX, bx, by, bz)];
-        const double m_yz = f.mom[idxMom(tx, ty, tz, M_MYZ_INDEX, bx, by, bz)];
-        const double m_zz = f.mom[idxMom(tx, ty, tz, M_MZZ_INDEX, bx, by, bz)];
+        double sab[6];
+        strainRate(m, sab);
 
-        const double scale = rho / (as2 * as2);
-
-        double pi[3][3];
-        pi[0][0] = scale * (2.0 * m_xx - ux_t30 * ux_t30);
-        pi[1][1] = scale * (2.0 * m_yy - uy_t30 * uy_t30);
-        pi[2][2] = scale * (2.0 * m_zz - uz_t30 * uz_t30);
-        pi[0][1] = pi[1][0] = scale * (m_xy - ux_t30 * uy_t30);
-        pi[0][2] = pi[2][0] = scale * (m_xz - ux_t30 * uz_t30);
-        pi[1][2] = pi[2][1] = scale * (m_yz - uy_t30 * uz_t30);
+        // s_ab s_ab with the off-diagonal pairs counted twice
+        const double ss = sab[0] * sab[0] + sab[1] * sab[1] + sab[2] * sab[2]
+                        + 2.0 * (sab[3] * sab[3] + sab[4] * sab[4] + sab[5] * sab[5]);
 
         const double nu = cs2 * (TAU - 0.5);
-        const double factor = -1.0 / (2.0 * rho * cs2 * (TAU - 1.0));
-
-        double ss = 0.0;
-        #pragma unroll
-        for (int a = 0; a < 3; ++a)
-            #pragma unroll
-            for (int b = 0; b < 3; ++b) {
-                const double sab = factor * pi[a][b];
-                ss += sab * sab;
-            }
-
         v[1] = 2.0 * nu * ss;
     }
 

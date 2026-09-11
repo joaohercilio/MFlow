@@ -63,7 +63,7 @@ mpl.rcParams.update({
     "legend.borderaxespad": 0.0,
 })
 
-mesh = pv.read(sorted(CASE.glob("output/step_*.vti"))[-1])
+mesh = pv.read(sorted(CASE.glob("vti/step_*.vti"))[-1])
 nx, ny, nz = mesh.dimensions
 u = mesh["u"].reshape(nz, ny, nx, 3)[..., 0].mean(axis=(0, 2)) / U
 y = np.arange(ny) / (ny - 1)

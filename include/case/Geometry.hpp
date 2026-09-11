@@ -1,7 +1,9 @@
 #ifndef MFLOW_GEOMETRY_HPP
 #define MFLOW_GEOMETRY_HPP
 
+#include "core/Domain.hpp"
 #include "core/Index.hpp"
+
 #include <cstdint>
 
 /**
@@ -27,63 +29,28 @@ inline int faceAt(int x, int y, int z, const uint8_t *faceKind)
 
 
 /**
- * @brief What a node is, once the voxel geometry and the domain faces are both
- *        taken into account
+ * @brief Marks the blocks that hold nothing but interior fluid
  *
- * Every non-zero region is a solid voxel, and it wins over the face it sits on.
- * A node on a prescribed plane takes that face's kind; anything else is fluid.
+ * A block touches a prescribed face only when it is the first or the last
+ * along that face's axis, so the classification needs no look at the nodes.
  */
-inline uint8_t kindAt(int x, int y, int z, const uint8_t *regionId, const uint8_t *faceKind)
+inline void initGeometry(const uint8_t *faceKind, uint8_t *blockKind)
 {
-    if (regionId[idxScalarGlobal(x, y, z)] != REGION_FLUID) return NODE_SOLID;
+    const int last[3] = {NUM_BLOCK_X - 1, NUM_BLOCK_Y - 1, NUM_BLOCK_Z - 1};
 
-    const int face = faceAt(x, y, z, faceKind);
-    return face < 0 ? NODE_FLUID : faceKind[face];
-}
-
-
-/**
- * @brief Classifies the geometry, per node and per block
- */
-inline void initGeometry(const uint8_t *regionId, const uint8_t *faceKind, uint8_t *bulk, uint8_t *blockKind)
-{
-    for (int bz = 0; bz < NUM_BLOCK_Z; ++bz) {
-        for (int by = 0; by < NUM_BLOCK_Y; ++by) {
+    for (int bz = 0; bz < NUM_BLOCK_Z; ++bz)
+        for (int by = 0; by < NUM_BLOCK_Y; ++by)
             for (int bx = 0; bx < NUM_BLOCK_X; ++bx) {
-                bool solid = true;
-                bool all = true;
+                const int b[3] = {bx, by, bz};
 
-                for (int tz = 0; tz < BLOCK_SIZE_Z; ++tz)
-                    for (int ty = 0; ty < BLOCK_SIZE_Y; ++ty)
-                        for (int tx = 0; tx < BLOCK_SIZE_X; ++tx) {
-                            const int x = bx * BLOCK_SIZE_X + tx;
-                            const int y = by * BLOCK_SIZE_Y + ty;
-                            const int z = bz * BLOCK_SIZE_Z + tz;
+                bool touches = false;
+                for (int k = 0; k < 3; ++k) {
+                    touches = touches || (b[k] == 0 && faceKind[2 * k] != NODE_FLUID);
+                    touches = touches || (b[k] == last[k] && faceKind[2 * k + 1] != NODE_FLUID);
+                }
 
-                            const size_t node = idxScalarBlock(tx, ty, tz, bx, by, bz);
-
-                            const uint8_t self = kindAt(x, y, z, regionId, faceKind);
-
-                            bool isBulk = self == NODE_FLUID;
-
-                            for (int i = 1; i < Q && isBulk; ++i) {
-                                const int sx = (x - lattice_speed(i, 0) + NX) % NX;
-                                const int sy = (y - lattice_speed(i, 1) + NY) % NY;
-                                const int sz = (z - lattice_speed(i, 2) + NZ) % NZ;
-
-                                isBulk = regionId[idxScalarGlobal(sx, sy, sz)] == REGION_FLUID;
-                            }
-
-                            bulk[node] = isBulk ? 1 : 0;
-
-                            solid = solid && self == NODE_SOLID;
-                            all = all && isBulk;
-                        }
-
-                blockKind[idxBlock(bx, by, bz)] = solid ? BLOCK_SOLID : (all ? BLOCK_BULK : BLOCK_MIXED);
+                blockKind[idxBlock(bx, by, bz)] = touches ? BLOCK_MIXED : BLOCK_BULK;
             }
-        }
-    }
 }
 
 #endif //MFLOW_GEOMETRY_HPP

@@ -1,5 +1,5 @@
-#ifndef MFLOW_CHECK_HPP
-#define MFLOW_CHECK_HPP
+#ifndef MFLOW_HIP_HPP
+#define MFLOW_HIP_HPP
 
 #include <hip/hip_runtime.h>
 #include <cstdio>
@@ -40,4 +40,4 @@ inline DeviceInfo deviceInfo()
     return info;
 }
 
-#endif //MFLOW_CHECK_HPP
+#endif //MFLOW_HIP_HPP

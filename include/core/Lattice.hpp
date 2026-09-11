@@ -23,8 +23,8 @@ constexpr int M_UZ_INDEX  = 3;
 constexpr int M_MXX_INDEX = 4;
 constexpr int M_MXY_INDEX = 5;
 constexpr int M_MXZ_INDEX = 6;
-constexpr int M_MYZ_INDEX = 8;
 constexpr int M_MYY_INDEX = 7;
+constexpr int M_MYZ_INDEX = 8;
 constexpr int M_MZZ_INDEX = 9;
 constexpr int NUM_MOMENTS = 10;
 

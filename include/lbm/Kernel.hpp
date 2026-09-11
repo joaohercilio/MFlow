@@ -64,15 +64,15 @@ void initField(Fields f, const float *field, int stride, int bzOffset)
 
 
 /**
- * @brief Initialises the moments to a uniform state at rest density
+ * @brief Initialises the moments to rest at the reference density
  */
 __global__ __launch_bounds__(BLOCK_NODES)
-void initMoments(Fields f, dfloat ux, dfloat uy, dfloat uz)
+void initMoments(Fields f)
 {
     const int tx = threadIdx.x, ty = threadIdx.y, tz = threadIdx.z;
     const int bx = blockIdx.x, by = blockIdx.y, bz = blockIdx.z;
 
-    writeEquilibriumMoments(f, tx, ty, tz, bx, by, bz, 0.0, ux, uy, uz);
+    writeEquilibriumMoments(f, tx, ty, tz, bx, by, bz, 0.0, 0.0, 0.0, 0.0);
 }
 
 
@@ -85,21 +85,9 @@ void initGhost(Fields f, GhostBuffers ghost)
     const int tx = threadIdx.x, ty = threadIdx.y, tz = threadIdx.z;
     const int bx = blockIdx.x, by = blockIdx.y, bz = blockIdx.z;
 
-    if (f.blockKind[idxBlock(bx, by, bz)] == BLOCK_SOLID) return;
-    if (f.regionId[idxScalarBlock(tx, ty, tz, bx, by, bz)] != REGION_FLUID) return;
-
-    dfloat pop[Q];
-    reconstructPops(pop,
-        f.mom[idxMom(tx, ty, tz, M_RHO_INDEX, bx, by, bz)],
-        f.mom[idxMom(tx, ty, tz, M_UX_INDEX,  bx, by, bz)],
-        f.mom[idxMom(tx, ty, tz, M_UY_INDEX,  bx, by, bz)],
-        f.mom[idxMom(tx, ty, tz, M_UZ_INDEX,  bx, by, bz)],
-        f.mom[idxMom(tx, ty, tz, M_MXX_INDEX, bx, by, bz)],
-        f.mom[idxMom(tx, ty, tz, M_MXY_INDEX, bx, by, bz)],
-        f.mom[idxMom(tx, ty, tz, M_MXZ_INDEX, bx, by, bz)],
-        f.mom[idxMom(tx, ty, tz, M_MYY_INDEX, bx, by, bz)],
-        f.mom[idxMom(tx, ty, tz, M_MYZ_INDEX, bx, by, bz)],
-        f.mom[idxMom(tx, ty, tz, M_MZZ_INDEX, bx, by, bz)]);
+    dfloat m[NUM_MOMENTS], pop[Q];
+    loadMoments(f, tx, ty, tz, bx, by, bz, m);
+    reconstructPops(pop, m);
 
     ghostSave(ghost, pop, tx, ty, tz, bx, by, bz);
 }
@@ -131,36 +119,23 @@ void initForce(Fields f, const float *field, int bzOffset)
 /**
  * @brief One LBM time step for one block
  */
-template <bool OPEN, bool FORCE_FIELD>
+template <bool FORCE_FIELD>
 __global__ __launch_bounds__(BLOCK_NODES, 2)
 void lbmStep(Fields f, GhostBuffers gRead, GhostBuffers gWrite, Force force)
 {
     const int tx = threadIdx.x, ty = threadIdx.y, tz = threadIdx.z;
     const int bx = blockIdx.x, by = blockIdx.y, bz = blockIdx.z;
 
-    const uint8_t blockKind = f.blockKind[idxBlock(bx, by, bz)];
-    if (blockKind == BLOCK_SOLID) return;
-
     __shared__ dfloat s_pop[SHARED_POP_COUNT];
 
-    const size_t node = idxScalarBlock(tx, ty, tz, bx, by, bz);
-
-    // a bulk block holds only interior fluid, so neither the voxel region nor
-    // the domain faces have anything to say about its nodes
-    uint8_t nodeKind = NODE_FLUID;
+    // a bulk block holds only interior fluid, so the domain faces have nothing
+    // to say about its nodes; elsewhere a node on a prescribed face is a
+    // boundary node, with l its outward normal
     int l[3] = {0, 0, 0};
+    if (f.blockKind[idxBlock(bx, by, bz)] != BLOCK_BULK)
+        boundaryNormal(l, bx * BLOCK_SIZE_X + tx, by * BLOCK_SIZE_Y + ty, bz * BLOCK_SIZE_Z + tz);
 
-    if (blockKind != BLOCK_BULK) {
-        // every non-zero region is a solid voxel, and it wins over the face it
-        // sits on; a face condition is a property of the position
-        if (f.regionId[node] != REGION_FLUID) {
-            nodeKind = NODE_SOLID;
-        } else {
-            boundaryNormal(l, bx * BLOCK_SIZE_X + tx, by * BLOCK_SIZE_Y + ty,
-                           bz * BLOCK_SIZE_Z + tz);
-            if (l[0] || l[1] || l[2]) nodeKind = FACE_KIND[faceOf(l)];
-        }
-    }
+    const bool boundary = l[0] || l[1] || l[2];
 
     dfloat drho     = f.mom[idxMom(tx, ty, tz, M_RHO_INDEX, bx, by, bz)];
     dfloat ux_t30   = f.mom[idxMom(tx, ty, tz, M_UX_INDEX,  bx, by, bz)];
@@ -173,47 +148,29 @@ void lbmStep(Fields f, GhostBuffers gRead, GhostBuffers gWrite, Force force)
     dfloat m_yz_t90 = f.mom[idxMom(tx, ty, tz, M_MYZ_INDEX, bx, by, bz)];
     dfloat m_zz_t45 = f.mom[idxMom(tx, ty, tz, M_MZZ_INDEX, bx, by, bz)];
 
-    dfloat outer[4] = {static_cast<dfloat>(0), static_cast<dfloat>(0), static_cast<dfloat>(0), static_cast<dfloat>(0)};
-
-    if constexpr (OPEN) {
-        if (nodeKind == NODE_INFLOW || nodeKind == NODE_OUTFLOW) {
-            const int ox = tx - l[0], oy = ty - l[1], oz = tz - l[2];
-
-            #pragma unroll
-            for (int k = 0; k < 4; ++k)
-                outer[k] = f.mom[idxMom(ox, oy, oz, M_RHO_INDEX + k, bx, by, bz)];
-        }
-    }
-
     dfloat pop[Q];
     reconstructPops(pop, drho, ux_t30, uy_t30, uz_t30,
                     m_xx_t45, m_xy_t90, m_xz_t90, m_yy_t45, m_yz_t90, m_zz_t45);
 
     #pragma unroll
-        for (int i = 1; i < Q; ++i)
-            s_pop[idxPopBlock(tx, ty, tz, i - 1)] = pop[i];
+    for (int i = 1; i < Q; ++i)
+        s_pop[idxPopBlock(tx, ty, tz, i - 1)] = pop[i];
 
     __syncthreads();
 
     streaming(pop, s_pop, tx, ty, tz);
     ghostLoad(gRead, pop, tx, ty, tz, bx, by, bz);
 
-    if (nodeKind == NODE_SOLID) return;
-
-    if (nodeKind == NODE_FLUID) {
-        if (blockKind != BLOCK_BULK && !f.bulk[node])
-            applyBoundary(pop, s_pop, f, tx, ty, tz, bx, by, bz);
-
+    if (boundary)
+        applyDirichlet(pop, l, faceOf(l), drho,
+            ux_t30, uy_t30, uz_t30,
+            m_xx_t45, m_xy_t90, m_xz_t90,
+            m_yy_t45, m_yz_t90, m_zz_t45);
+    else
         computeMoments(pop, drho,
             ux_t30, uy_t30, uz_t30,
             m_xx_t45, m_xy_t90, m_xz_t90,
             m_yy_t45, m_yz_t90, m_zz_t45);
-    } else {
-        applyDirichlet(pop, outer, l, faceOf(l), nodeKind, drho,
-            ux_t30, uy_t30, uz_t30,
-            m_xx_t45, m_xy_t90, m_xz_t90,
-            m_yy_t45, m_yz_t90, m_zz_t45);
-    }
 
     if constexpr (FORCE_FIELD) {
         force.x_t30 = f.forceField[idxForce(tx, ty, tz, 0, bx, by, bz)];

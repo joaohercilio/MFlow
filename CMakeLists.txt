@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.24)   # CUDA_ARCHITECTURES native
 
 if (EXISTS /dev/kfd)
     set(GPU_LANG HIP)
@@ -18,7 +18,13 @@ set(CMAKE_${GPU_LANG}_STANDARD 20)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/bin)
 
-include_directories(${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/include)
+include_directories(${CMAKE_SOURCE_DIR}/include)
+
+# the HIP headers: Arch installs them under /usr/include, the ROCm apt
+# repository under /opt/rocm/include on both AMD and NVIDIA machines
+if (EXISTS /opt/rocm/include)
+    include_directories(/opt/rocm/include)
+endif ()
 set_source_files_properties(src/main.cpp PROPERTIES LANGUAGE ${GPU_LANG})
 
 add_executable(mflow src/main.cpp)

@@ -1,0 +1,85 @@
+geometry
+{
+    nx              256;
+    ny              256;
+    nz              256;
+}
+
+collision
+{
+    tau             0.51195313;
+}
+
+timeControl
+{
+    nSteps          2242560;
+}
+
+boundaries
+{
+    xMin            wall;
+    xMax            wall;
+    yMin            wall;
+    yMax            movingWall 0.05 0 0;
+    zMin            wall;
+    zMax            wall;
+}
+
+vti
+{
+    writeInterval   5120;
+    startStep       204800;
+    fields          (u);
+}
+
+globalQuantities
+{
+    conservation    { writeInterval    512; }
+    turbulence      { writeInterval    512; }
+}
+
+probes
+{
+    writeInterval   64;
+    v1              128 2 128;
+    h1              2 128 128;
+    v5              128 10 128;
+    h5              10 128 128;
+    v64             128 128 128;
+    h64             128 128 128;
+    v123            128 245 128;
+    h123            245 128 128;
+    v127            128 253 128;
+    h127            253 128 128;
+    g111            64 64 64;
+    g112            64 64 128;
+    g113            64 64 191;
+    g121            64 128 64;
+    g122            64 128 128;
+    g123            64 128 191;
+    g131            64 191 64;
+    g132            64 191 128;
+    g133            64 191 191;
+    g211            128 64 64;
+    g212            128 64 128;
+    g213            128 64 191;
+    g221            128 128 64;
+    g223            128 128 191;
+    g231            128 191 64;
+    g232            128 191 128;
+    g233            128 191 191;
+    g311            191 64 64;
+    g312            191 64 128;
+    g313            191 64 191;
+    g321            191 128 64;
+    g322            191 128 128;
+    g323            191 128 191;
+    g331            191 191 64;
+    g332            191 191 128;
+    g333            191 191 191;
+}
+
+checkpoint
+{
+    writeInterval   256000;
+}

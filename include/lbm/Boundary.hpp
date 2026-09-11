@@ -7,33 +7,6 @@
 
 
 /**
- * @brief Applies half-way bounce-back to the populations coming from a solid
- */
-__device__ __forceinline__
-void applyBoundary(dfloat *pop, const dfloat *s_pop, const Fields &f,
-                   int tx, int ty, int tz, int bx, int by, int bz)
-{
-    const int gx = bx * BLOCK_SIZE_X + tx;
-    const int gy = by * BLOCK_SIZE_Y + ty;
-    const int gz = bz * BLOCK_SIZE_Z + tz;
-
-    #pragma unroll
-    for (int i = 1; i < Q; ++i) {
-        const int sx = (gx - lattice_speed(i, 0) + NX) % NX;
-        const int sy = (gy - lattice_speed(i, 1) + NY) % NY;
-        const int sz = (gz - lattice_speed(i, 2) + NZ) % NZ;
-
-        const size_t src = idxScalarGlobal(sx, sy, sz);
-        if (f.regionId[src] == REGION_FLUID) continue;
-
-        const int opposite = (i & 1) ? i + 1 : i - 1;
-
-        pop[i] = s_pop[idxPopBlock(tx, ty, tz, opposite - 1)];
-    }
-}
-
-
-/**
  * @brief The axes of one off-diagonal moment
  */
 __device__ __forceinline__
@@ -86,9 +59,9 @@ bool isSolved(int j, const int *l)
 
 
 /**
- * @brief Solves Eqs. (7) and (8) for the density of an impermeable boundary node
+ * @brief Solves Eqs. (7) and (8) for the density of a boundary node
  *
- * The velocity of such a node never crosses the plane it sits on: a wall carries
+ * The velocity of a node never crosses the plane it sits on: a wall carries
  * none, a movingWall with a normal component is rejected when the case is read,
  * and applyDirichlet zeroes the velocity of every edge and corner. Each kind of
  * site then collapses to a closed form of its own.
@@ -116,8 +89,7 @@ dfloat wallDensity(const int *l, dfloat rhoI, const dfloat *rhoImabI)
  * @brief Incompressible regularized boundary condition of Ferrari et al. (2024)
  */
 __device__ __forceinline__
-void applyDirichlet(const dfloat *pop, const dfloat *outer, const int *l, int face,
-                    uint8_t nodeKind,
+void applyDirichlet(const dfloat *pop, const int *l, int face,
                     dfloat &drho, dfloat &ux_t30, dfloat &uy_t30, dfloat &uz_t30,
                     dfloat &m_xx_t45, dfloat &m_xy_t90, dfloat &m_xz_t90,
                     dfloat &m_yy_t45, dfloat &m_yz_t90, dfloat &m_zz_t45)
@@ -126,16 +98,13 @@ void applyDirichlet(const dfloat *pop, const dfloat *outer, const int *l, int fa
     // values propagating or arriving from the neighboring fluid sites (including
     // other boundary sites)
 
+    // an edge or corner carries no velocity: the prescribed one is scaled to zero
     const bool corner = (l[0] != 0) + (l[1] != 0) + (l[2] != 0) > 1;
-    const bool outflow = !corner && nodeKind == NODE_OUTFLOW;
+    const dfloat scale = corner ? dfloat(0) : dfloat(1) / SCALE_U;
 
-    constexpr dfloat invScale = dfloat(1) / SCALE_U;
-    const dfloat scale = corner ? dfloat(0) : invScale;
-
-    const dfloat u[3] = {
-        scale * (outflow ? outer[1] : FACE_VELOCITY[3 * face + 0]),
-        scale * (outflow ? outer[2] : FACE_VELOCITY[3 * face + 1]),
-        scale * (outflow ? outer[3] : FACE_VELOCITY[3 * face + 2])};
+    const dfloat u[3] = {scale * FACE_VELOCITY[3 * face + 0],
+                         scale * FACE_VELOCITY[3 * face + 1],
+                         scale * FACE_VELOCITY[3 * face + 2]};
 
     dfloat rhoI = dfloat(0);
     dfloat rhoImabI[3] = {dfloat(0), dfloat(0), dfloat(0)};
@@ -155,13 +124,7 @@ void applyDirichlet(const dfloat *pop, const dfloat *outer, const int *l, int fa
         rhoImabI[2] += fi * lattice_speed(i, 1) * lattice_speed(i, 2);
     }
 
-    // Outflow: rho = RHO_0
-    // Inflow:  rho = RHO_0 + outer[0]
-    // Wall:    rho = IRBC
-    const dfloat rho = corner || nodeKind == NODE_DIRICHLET ? wallDensity(l, rhoI, rhoImabI)
-                     : outflow                              ? RHO_0
-                                                            : RHO_0 + outer[0];
-
+    const dfloat rho = wallDensity(l, rhoI, rhoImabI);
     const dfloat invRho = dfloat(1) / rho;
 
     drho = rho - RHO_0;

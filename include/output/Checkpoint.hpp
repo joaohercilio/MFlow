@@ -10,6 +10,9 @@
 
 #include "core/Index.hpp"
 
+/**
+ * @brief The moments of every node at one step, to resume a run from
+ */
 class Checkpoint
 {
 public:
@@ -47,6 +50,7 @@ public:
     }
 
 
+    /** @returns The step the checkpoint was taken at */
     int load(std::vector<dfloat> &mom) const
     {
         std::ifstream file(path_, std::ios::binary);

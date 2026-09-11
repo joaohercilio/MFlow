@@ -71,7 +71,7 @@ void boundaryNormal(int *l, int x, int y, int z)
  *
  * On an edge more than one axis is set and the lowest one wins. Nothing
  * downstream can tell the difference: there the prescribed velocity is scaled
- * to zero and the density closure is the wall one whatever the face asked for.
+ * to zero whatever the face asked for.
  *
  * @param l outward normal from boundaryNormal, with at least one component set
  */
@@ -100,8 +100,6 @@ struct Force
 struct Fields
 {
     dfloat  *mom       = nullptr;
-    uint8_t *regionId  = nullptr;
-    uint8_t *bulk      = nullptr;
     uint8_t *blockKind = nullptr;
     /** Three components per node, null when the body force is uniform */
     dfloat  *forceField = nullptr;

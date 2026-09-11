@@ -11,7 +11,7 @@ import pyvista as pv
 import matplotlib.pyplot as plt
 
 ROOT   = pathlib.Path(__file__).resolve().parents[1]
-FRAMES = ROOT / "192" / "transition" / "output"
+FRAMES = ROOT / "192" / "transition" / "vti"
 
 STEPS = [0, 4000, 16000, 160000]
 TE    = 7566.0                                  # large-eddy turnover, in steps

@@ -88,7 +88,7 @@ def snapshot(path):
 # the six instants of the transient, then the steady state at t* = 1
 STEPS = [2688, 5376, 8064, 10752, 13440, 16128, 161280]
 
-files = [CASE / "output" / f"step_{n:06d}.vti" for n in STEPS]
+files = [CASE / "vti" / f"step_{n:06d}.vti" for n in STEPS]
 eta = np.linspace(0, 1, 400)
 
 fig, ax = plt.subplots()

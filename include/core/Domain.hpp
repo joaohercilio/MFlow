@@ -16,16 +16,13 @@ constexpr size_t SHARED_POP_COUNT = static_cast<size_t>(Q - 1) * BLOCK_NODES;
 static_assert(SHARED_POP_COUNT * sizeof(dfloat) <= 48 * 1024,
               "block population buffer exceeds the shared-memory limit");
 
-constexpr uint8_t REGION_FLUID = 0;
+/** A block that touches a prescribed face, or one whose nodes are all interior fluid */
 constexpr uint8_t BLOCK_MIXED = 0;
-constexpr uint8_t BLOCK_SOLID = 1;
-constexpr uint8_t BLOCK_BULK = 2;
+constexpr uint8_t BLOCK_BULK = 1;
 
+/** What a domain face, and so a node on it, prescribes */
 constexpr uint8_t NODE_FLUID = 0;
-constexpr uint8_t NODE_SOLID = 1;
-constexpr uint8_t NODE_DIRICHLET = 2;
-constexpr uint8_t NODE_INFLOW = 3;
-constexpr uint8_t NODE_OUTFLOW = 4;
+constexpr uint8_t NODE_DIRICHLET = 1;
 
 static __managed__ int NX {};
 static __managed__ int NY {};

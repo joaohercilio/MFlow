@@ -2,6 +2,8 @@
 #define MFLOW_MOMENTS_HPP
 
 #include "core/Domain.hpp"
+#include "core/Fields.hpp"
+#include "core/Index.hpp"
 
 /**
  * @brief Reconstructs the 19 populations from the moments
@@ -36,6 +38,18 @@ void reconstructPops(dfloat *pop, dfloat drho,
     pop[16] = RECON(W2, pics2 - ux_t30 + uz_t30 + m_xx_t45 + m_zz_t45 - m_xz_t90);
     pop[17] = RECON(W2, pics2 + uy_t30 - uz_t30 + m_yy_t45 + m_zz_t45 - m_yz_t90);
     pop[18] = RECON(W2, pics2 - uy_t30 + uz_t30 + m_yy_t45 + m_zz_t45 - m_yz_t90);
+}
+
+
+/**
+ * @brief Reconstructs the populations from the moments in storage order
+ */
+__device__ __forceinline__
+void reconstructPops(dfloat *pop, const dfloat *m)
+{
+    reconstructPops(pop, m[M_RHO_INDEX], m[M_UX_INDEX], m[M_UY_INDEX], m[M_UZ_INDEX],
+                    m[M_MXX_INDEX], m[M_MXY_INDEX], m[M_MXZ_INDEX],
+                    m[M_MYY_INDEX], m[M_MYZ_INDEX], m[M_MZZ_INDEX]);
 }
 
 
@@ -82,6 +96,43 @@ void computeMoments(const dfloat *pop, dfloat &drho,
     m_xy_t90 = SCALE_MAB * invRho * (sum[XY] - sum[XmY]);
     m_xz_t90 = SCALE_MAB * invRho * (sum[XZ] - sum[XmZ]);
     m_yz_t90 = SCALE_MAB * invRho * (sum[YZ] - sum[YmZ]);
+}
+
+
+/**
+ * @brief Strain rate of a node from its stored (post-collision) moments
+ *
+ * The non-equilibrium second moment, scaled back by the collision, gives
+ * S_ab = -Pi_ab^neq / (2 rho cs2 (tau - 1)); rho cancels against the one in
+ * Pi_ab = rho m_ab / as2^2. Needs tau != 1.
+ *
+ * @param m the ten moments in storage order, M_RHO_INDEX .. M_MZZ_INDEX
+ * @param s receives the six components, in the order xx, yy, zz, xy, xz, yz
+ */
+__host__ __device__ __forceinline__
+void strainRate(const dfloat *m, double *s)
+{
+    const double ux = m[M_UX_INDEX], uy = m[M_UY_INDEX], uz = m[M_UZ_INDEX];
+    const double factor = -1.0 / (as2 * as2 * 2.0 * cs2 * (TAU - 1.0));
+
+    s[0] = factor * (2.0 * m[M_MXX_INDEX] - ux * ux);
+    s[1] = factor * (2.0 * m[M_MYY_INDEX] - uy * uy);
+    s[2] = factor * (2.0 * m[M_MZZ_INDEX] - uz * uz);
+    s[3] = factor * (m[M_MXY_INDEX] - ux * uy);
+    s[4] = factor * (m[M_MXZ_INDEX] - ux * uz);
+    s[5] = factor * (m[M_MYZ_INDEX] - uy * uz);
+}
+
+
+/**
+ * @brief Reads the ten moments of one node into an array
+ */
+__device__ __forceinline__
+void loadMoments(const Fields &f, int tx, int ty, int tz, int bx, int by, int bz, dfloat *m)
+{
+    #pragma unroll
+    for (int k = 0; k < NUM_MOMENTS; ++k)
+        m[k] = f.mom[idxMom(tx, ty, tz, k, bx, by, bz)];
 }
 
 #endif //MFLOW_MOMENTS_HPP

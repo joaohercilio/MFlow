@@ -38,11 +38,7 @@ boundaries
 globalQuantities
 {
     turbulence      { writeInterval    100; }
-}
-
-spectrum
-{
-    writeInterval   1000;
+    spectrum        { writeInterval    1000; }
 }
 
 checkpoint

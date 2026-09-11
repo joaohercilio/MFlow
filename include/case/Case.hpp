@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "case/Config.hpp"
+#include "output/Probes.hpp"
 #include "output/VtkWriter.hpp"
 #include "core/Fields.hpp"
 #include "core/Index.hpp"
@@ -34,15 +35,6 @@ inline std::istream &operator>>(std::istream &in, Vector &vector)
     return in;
 }
 
-
-/**
- * @brief One named point of the domain to collect data
- */
-struct Probe
-{
-    std::string name;
-    int x = 0, y = 0, z = 0;
-};
 
 /**
  * @brief The six domain faces, ordered so that face/2 is the axis and face%2 the side
@@ -74,28 +66,16 @@ inline const char *faceName(Face f)
 /** @returns The axis the face is normal to (0 = x, 1 = y, 2 = z) */
 inline constexpr int faceAxis(Face f) { return static_cast<int>(f) / 2; }
 
-/** @returns True for the face at the high end of its axis */
-inline constexpr bool faceIsMax(Face f) { return static_cast<int>(f) % 2 == 1; }
-
 
 /**
  * @brief What a dictionary asks of one face
  */
 struct FaceSpec
 {
-    enum class Kind { Periodic, Wall, MovingWall, Velocity, Outflow };
+    enum class Kind { Periodic, Wall, MovingWall };
 
     Kind kind = Kind::Periodic;
     Vector velocity;
-
-    /** @returns True when the face prescribes a velocity */
-    [[nodiscard]] bool isWall() const
-    {
-        return kind == Kind::Wall || kind == Kind::MovingWall || kind == Kind::Velocity;
-    }
-
-    /** @returns True when the face needs a boundary layer written for it */
-    [[nodiscard]] bool isBoundary() const { return kind != Kind::Periodic; }
 };
 
 
@@ -114,40 +94,9 @@ inline std::istream &operator>>(std::istream &in, FaceSpec &spec)
     } else if (kind == "movingWall") {
         spec.kind = FaceSpec::Kind::MovingWall;
         in >> spec.velocity;
-    } else if (kind == "velocity") {
-        spec.kind = FaceSpec::Kind::Velocity;
-        in >> spec.velocity;
-    } else if (kind == "outflow") {
-        spec.kind = FaceSpec::Kind::Outflow;
     } else {
         in.setstate(std::ios::failbit);
     }
-    return in;
-}
-
-
-/**
- * @brief A yes/no dictionary value
- */
-struct Switch
-{
-    bool value = false;
-    operator bool() const { return value; }
-};
-
-
-inline std::istream &operator>>(std::istream &in, Switch &s)
-{
-    std::string word;
-    if (!(in >> word)) return in;
-
-    if (word == "yes" || word == "true" || word == "on" || word == "1")
-        s.value = true;
-    else if (word == "no" || word == "false" || word == "off" || word == "0")
-        s.value = false;
-    else
-        in.setstate(std::ios::failbit);
-
     return in;
 }
 
@@ -175,20 +124,20 @@ inline std::istream &operator>>(std::istream &in, NameList &list)
 
 
 /**
- * @brief When one output runs
+ * @brief When one output runs: at the multiples of writeInterval from
+ *        startStep on, and at the last step of the run whatever it is
  */
 struct Schedule
 {
     int interval = 0;
-    bool first = true;
-    bool last = true;
+    int start = 0;
 
-    [[nodiscard]] bool wants(int step, int firstStep, int lastStep) const
+    [[nodiscard]] bool enabled() const { return interval > 0; }
+
+    [[nodiscard]] bool wants(int step, int lastStep) const
     {
-        if (interval <= 0) return false;
-        if (step == firstStep) return first;
-        if (step == lastStep) return last;
-        return step % interval == 0;
+        if (!enabled() || step < start) return false;
+        return step % interval == 0 || step == lastStep;
     }
 };
 
@@ -203,7 +152,7 @@ struct FunctionObject
 };
 
 
-inline const char *const GLOBAL_QUANTITIES[] = {"conservation", "turbulence", "forces"};
+inline const char *const GLOBAL_QUANTITIES[] = {"conservation", "turbulence", "spectrum"};
 
 
 /**
@@ -212,31 +161,23 @@ inline const char *const GLOBAL_QUANTITIES[] = {"conservation", "turbulence", "f
 struct Case
 {
     int steps = 0;
-    int writeInterval = 0;
     Force force;
     /** Three float32 per node, empty when the body force is uniform */
     std::vector<float> forceField;
 
-    dfloat u0[3] = {0.0, 0.0, 0.0};
+    /** The initial field, empty to start from rest */
     std::vector<float> field;
 
-    std::vector<uint8_t> regionId;
     std::vector<dfloat> faceVelocity;
-    std::vector<std::string> regionNames;
     uint8_t faceKind[FACE_COUNT] = {};
     FaceSpec faces[FACE_COUNT];
     std::vector<FunctionObject> objects;
-    Schedule saveVTI;
-    Schedule spectrumSchedule;
+    Schedule vti;
     std::vector<VtiField> vtiFields;
-
-    bool saveFirst = true;
-    bool saveLast = true;
 
     std::vector<Probe> probes;
     Schedule probeSchedule;
     Schedule checkpointSchedule;
-    std::string checkpointFile = "checkpoint.bin";
 
     /**
      * @brief Builds the case from config dict
@@ -251,34 +192,23 @@ struct Case
 
         Case c;
         c.steps = config.get<int>("timeControl.nSteps");
-        c.writeInterval = config.getOr<int>("timeControl.writeInterval", 0);
-        c.saveFirst = config.getOr<Switch>("timeControl.saveFirst", Switch{true});
-        c.saveLast = config.getOr<Switch>("timeControl.saveLast", Switch{true});
 
         const Vector force = config.getOr<Vector>("force.value", Vector{});
         c.force.x_t30 = SCALE_U * static_cast<dfloat>(force[0]);
         c.force.y_t30 = SCALE_U * static_cast<dfloat>(force[1]);
         c.force.z_t30 = SCALE_U * static_cast<dfloat>(force[2]);
 
-        const Vector u0 = config.getOr<Vector>("initialField.u", Vector{});
-        for (int d = 0; d < 3; ++d) c.u0[d] = static_cast<dfloat>(u0[d]);
-
-        c.regionId.assign(NODE_COUNT, REGION_FLUID);
         c.faceVelocity.assign(3 * FACE_COUNT, 0.0);
-        c.regionNames.assign(256, std::string{});
 
         c.loadField(config);
         c.loadForceField(config);
-        c.loadGeometry(config);
         c.applyFaces(config);
         c.loadGlobalQuantities(config);
         c.loadProbes(config);
 
-        c.saveVTI = c.readSchedule(config, "saveVTI", c.writeInterval);
-        c.spectrumSchedule = c.readSchedule(config, "spectrum", 0);
+        c.vti = readSchedule(config, "vti");
         c.loadVtiFields(config);
-        c.checkpointSchedule = c.readSchedule(config, "checkpoint", 0);
-        c.checkpointFile = config.getOr<std::string>("checkpoint.file", std::string("checkpoint.bin"));
+        c.checkpointSchedule = readSchedule(config, "checkpoint");
 
         return c;
     }
@@ -295,14 +225,13 @@ struct Case
 
 private:
     /**
-     * @brief Reads writeInterval, saveFirst and saveLast for one output block
+     * @brief Reads the writeInterval and startStep of one output block
      */
-    [[nodiscard]] Schedule readSchedule(const Config &config, const std::string &prefix, int defaultInterval) const
+    [[nodiscard]] static Schedule readSchedule(const Config &config, const std::string &prefix)
     {
         Schedule s;
-        s.interval = config.getOr<int>(prefix + ".writeInterval", defaultInterval);
-        s.first = config.getOr<Switch>(prefix + ".saveFirst", Switch{saveFirst});
-        s.last = config.getOr<Switch>(prefix + ".saveLast", Switch{saveLast});
+        s.interval = config.getOr<int>(prefix + ".writeInterval", 0);
+        s.start = config.getOr<int>(prefix + ".startStep", 0);
         return s;
     }
 
@@ -311,12 +240,12 @@ private:
     */
     void loadProbes(const Config &config)
     {
-        probeSchedule = readSchedule(config, "probes", 100);
+        probeSchedule = readSchedule(config, "probes");
 
         const int n[3] = {NX, NY, NZ};
 
         for (const auto &key : config.keys("probes")) {
-            if (key == "writeInterval" || key == "saveFirst" || key == "saveLast") continue;
+            if (key == "writeInterval" || key == "startStep") continue;
 
             const Vector point = config.get<Vector>("probes." + key);
 
@@ -343,14 +272,14 @@ private:
 
 
     /**
-     * @brief Reads the field selection of saveVTI
+     * @brief Reads the field selection of the vti block
      */
     void loadVtiFields(const Config &config)
     {
         std::vector<std::string> names =
-            config.getOr<NameList>("saveVTI.fields", NameList{}).names;
+            config.getOr<NameList>("vti.fields", NameList{}).names;
 
-        if (names.empty()) names = {"rho", "u", "nodeKind"};
+        if (names.empty()) names = {"rho", "u"};
 
         for (const auto &name : names) {
             const VtiFieldInfo *found = nullptr;
@@ -361,13 +290,13 @@ private:
                 std::string list;
                 for (const VtiFieldInfo &info : VTI_FIELDS)
                     list += std::string(list.empty() ? "" : ", ") + info.name;
-                throw std::runtime_error("saveVTI.fields: unknown field '" + name +
+                throw std::runtime_error("vti.fields: unknown field '" + name +
                                          "', expected one of " + list);
             }
 
             if (found->id == VtiField::StrainRate && std::abs(TAU - dfloat(1)) < dfloat(1e-6))
                 throw std::runtime_error(
-                    "saveVTI.fields: strainRate needs tau different from 1. The stored moments "
+                    "vti.fields: strainRate needs tau different from 1. The stored moments "
                     "are post-collision, so at tau = 1 the collision has erased the "
                     "non-equilibrium part the strain rate is taken from.");
 
@@ -380,17 +309,7 @@ private:
      */
     void loadGlobalQuantities(const Config &config)
     {
-        const auto &names = config.blocks("globalQuantities");
-
-        if (names.empty()) {
-            if (writeInterval > 0)
-                objects.push_back({"conservation",
-                                   readSchedule(config, "globalQuantities.conservation",
-                                                writeInterval)});
-            return;
-        }
-
-        for (const auto &name : names) {
+        for (const auto &name : config.blocks("globalQuantities")) {
             bool known = false;
             for (const char *candidate : GLOBAL_QUANTITIES)
                 known = known || name == candidate;
@@ -403,9 +322,8 @@ private:
                                          "', expected one of " + list);
             }
 
-            const Schedule schedule =
-                readSchedule(config, "globalQuantities." + name, writeInterval);
-            if (schedule.interval <= 0) continue;
+            const Schedule schedule = readSchedule(config, "globalQuantities." + name);
+            if (!schedule.enabled()) continue;
 
             if (name == "turbulence" && std::abs(TAU - dfloat(1)) < dfloat(1e-6))
                 throw std::runtime_error(
@@ -483,40 +401,7 @@ private:
 
 
     /**
-     * @brief Reads the voxel geometry and names its regions, if the case names one
-     */
-    void loadGeometry(const Config &config)
-    {
-        const std::string name = config.getOr<std::string>("geometry.file", std::string{});
-        if (name.empty()) return;
-
-        const auto path = config.caseRoot() / name;
-        std::ifstream file(path, std::ios::binary);
-        if (!file)
-            throw std::runtime_error("geometry.file: cannot open '" + path.string() + "'");
-
-        requireSize(path, NODE_COUNT, "geometry.file", "nx*ny*nz bytes");
-
-        std::vector<uint8_t> voxels(NODE_COUNT);
-        file.read(reinterpret_cast<char *>(voxels.data()),
-                  static_cast<std::streamsize>(NODE_COUNT));
-
-        for (int z = 0; z < NZ; ++z)
-            for (int y = 0; y < NY; ++y)
-                for (int x = 0; x < NX; ++x) {
-                    const uint8_t v = voxels[(static_cast<size_t>(z) * NY + y) * NX + x];
-                    if (v == 0) continue;
-
-                    regionId[idxScalarGlobal(x, y, z)] = v;
-                    if (regionNames[v].empty())
-                        regionNames[v] = config.getOr<std::string>(
-                            "geometry.region." + std::to_string(v), "solid");
-                }
-    }
-
-
-    /**
-     * @brief Turns the face specifications into solid layers
+     * @brief Reads the six faces and records what each prescribes
      */
     void applyFaces(const Config &config)
     {
@@ -535,26 +420,13 @@ private:
                 std::string("boundaries.") + faceName(face) +
                 ": a movingWall cannot have a velocity along its own normal (" +
                 AXIS[axis] + "). Its density closure is a mass balance that assumes "
-                "nothing crosses the plane. Use 'velocity' for a plane the fluid crosses.");
+                "nothing crosses the plane.");
         }
 
-        applyFacesDirichlet();
-    }
-
-    /**
-    * @brief Records what each domain face prescribes
-    */
-    void applyFacesDirichlet()
-    {
         for (int i = 0; i < FACE_COUNT; ++i) {
-            if (!faces[i].isBoundary()) continue;
+            if (faces[i].kind == FaceSpec::Kind::Periodic) continue;
 
-            const FaceSpec::Kind kind = faces[i].kind;
-
-            faceKind[i] = kind == FaceSpec::Kind::Outflow  ? NODE_OUTFLOW
-                        : kind == FaceSpec::Kind::Velocity ? NODE_INFLOW
-                                                           : NODE_DIRICHLET;
-
+            faceKind[i] = NODE_DIRICHLET;
             for (int d = 0; d < 3; ++d)
                 faceVelocity[3 * i + d] = SCALE_U * static_cast<dfloat>(faces[i].velocity[d]);
         }

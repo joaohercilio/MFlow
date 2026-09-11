@@ -1,10 +1,25 @@
 #ifndef MFLOW_PROBES_HPP
 #define MFLOW_PROBES_HPP
 
-#include "case/Case.hpp"
-#include "functions/Reduction.hpp"
+#include "core/Index.hpp"
+#include "core/Lattice.hpp"
+#include "output/QuantityFile.hpp"
+
+#include <string>
+#include <vector>
 
 constexpr int PROBE_VALUES = 4;
+
+
+/**
+ * @brief One named point of the domain to collect data
+ */
+struct Probe
+{
+    std::string name;
+    int x = 0, y = 0, z = 0;
+};
+
 
 __global__ void sampleProbes(const dfloat *mom, const int *coords, dfloat *out, int count)
 {
